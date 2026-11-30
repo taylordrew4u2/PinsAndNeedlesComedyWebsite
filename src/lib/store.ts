@@ -6,6 +6,7 @@ import { defaultContent } from "./defaults";
 import { hallNavigation } from "./hall-of-fame";
 import { merge } from "./merge";
 import { upgradeBrandCopy } from "./brand-copy";
+import { upgradePostTitles } from "./post-renames";
 import { healAssetPaths } from "./assets";
 import {
   checkAccess as githubCheckAccess,
@@ -74,6 +75,7 @@ function normalize(content: Content): Content {
     ...healed,
     site: { ...healed.site, nav: hallNavigation(healed.site.nav, healed.hallOfFame).filter((item) => isPublicNavigation(item.href)) },
     shows: healed.shows.map((show) => ({ ...show, series: show.series ?? "" })),
+    posts: upgradePostTitles(healed.posts),
   };
 }
 
