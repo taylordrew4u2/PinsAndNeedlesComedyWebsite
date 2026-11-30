@@ -94,7 +94,7 @@ export function socialImage(base: string, chosen: string, path?: string): string
  * The headline half of a page title.
  *
  * SEO titles carry a keyword tail after a separator — "Pins & Needles Comedy
- * | NYC Tattoo Comedy Show & Underground Stand-Up" — which is right for a
+ * | Original NYC Stand-Up Shows" — which is right for a
  * search result and wrong for a card, where it fills three lines and reads
  * like a billboard. The card takes what comes before the first separator.
  */
