@@ -1,20 +1,23 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import { fetchWithin } from "@/lib/fetch-within";
 import { isNewerBuild, maySelfReload, quietScreen, screenSignature, soundNeededTap } from "@/lib/build";
 import { modeQuery, type Space } from "@/lib/space";
-import DrinkMenu from "@/components/DrinkMenu";
-import type { CustomLook } from "@/lib/drink-menu";
-import { customWording } from "@/lib/drink-menu";
+import DrinkMenu, { useBrokenImage } from "@/components/DrinkMenu";
+import { useMenuRotation } from "@/components/useMenuRotation";
+import { DRINK_MENU, readBartenderLook, readCustomLook, type BartenderLook, type CustomLook } from "@/lib/drink-menu";
 import { parseLiveBoard, type LiveBoard } from "@/lib/drink-list";
-import { DEFAULT_MENU_FONT, DEFAULT_SCRIPT_FONT, isMenuFont, isScriptFont } from "@/lib/menu-fonts";
+import { menuPages } from "@/lib/menu-rotation";
+import { FORM_QR, boardQr, readShownQr, type ShownQr } from "@/lib/screen-qr";
 import BadDecisionIntro, { INTRO_MS } from "@/components/BadDecisionIntro";
 import { customStingCache, loadCustomSting, pickQuestionSound, playCustomSting } from "@/lib/custom-sting";
 import Explainer from "@/components/Explainer";
+import LiveQuestionScreen from "@/components/LiveQuestionScreen";
 import { EXPLAINER_MS, EXPLAINER_STEPS, type ExplainerStep } from "@/lib/explainer";
-import { DEFAULT_LOOK, screenLook, soundUrl, type ScreenSettings } from "@/lib/screen-settings";
+import { EXPLAINER_SCORE_URL, playExplainerScore, type ExplainerScore } from "@/lib/explainer-audio";
+import { DEFAULT_LOOK, screenLook, soundUrl, standardMenuWords, type ScreenSettings } from "@/lib/screen-settings";
 import { DEFAULT_SOUND, soundFile } from "@/lib/question-sounds";
 import { readPublicMessage } from "@/lib/screen-message";
 import ScreenMessage from "@/components/ScreenMessage";
@@ -56,8 +59,12 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
   // Which menu was up at the last poll ("off", "standard" or "custom"), so a switch between them wipes too.
   const menuSeen = useRef<string | undefined>(undefined);
   const [marquee, setMarquee] = useState<string | null>(null);
-  // The custom menu's colour and line above the QR; null for the standard menu.
+  // The custom menu's look, its own QR included; null for the standard menu.
   const [menuCustom, setMenuCustom] = useState<CustomLook | null>(null);
+  // Tonight's bartender for the standard menu (the custom menu carries its own).
+  const [menuBartender, setMenuBartender] = useState<BartenderLook | null>(null);
+  // The show screens' QR: the question form until a poll says the host picked their own link or picture.
+  const [screenQr, setScreenQr] = useState<ShownQr>(FORM_QR);
   // The host's drinks and the marquee's speed and colour; the printed menu at the usual pace until the first poll says otherwise.
   const [board, setBoard] = useState<LiveBoard>(() => parseLiveBoard(null));
   // A newly picked question gets a drum roll first; the screen opening on one does not.
@@ -108,29 +115,6 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
   // How the latest poll brings in a held question, so the explainer ending can start it in the same moment it goes.
   const arriveHeld = useRef<(() => void) | null>(null);
   useWakeLock();
-  const area = useRef<HTMLDivElement>(null);
-  const text = useRef<HTMLDivElement>(null);
-
-  // Fit a full audience submission into the projector area without covering the QR.
-  useLayoutEffect(() => {
-    const box = area.current;
-    const heading = text.current;
-    if (!box || !heading) return;
-    const fit = () => {
-      let size = Math.min(88, Math.max(28, window.innerWidth * 0.05));
-      heading.style.fontSize = `${size}px`;
-      while (size > 14 && (heading.scrollHeight > box.clientHeight || heading.scrollWidth > box.clientWidth)) {
-        size -= 1;
-        heading.style.fontSize = `${size}px`;
-      }
-    };
-    const observer = new ResizeObserver(fit);
-    observer.observe(box);
-    fit();
-    let active = true;
-    void document.fonts.ready.then(() => { if (active) fit(); });
-    return () => { active = false; observer.disconnect(); };
-  }, [question, name, menu, intro, countdown, message]);
 
   useEffect(() => {
     let disposed = false;
@@ -142,11 +126,44 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
       return context ? loadCustomSting(context, url, controller.signal) : Promise.reject(new Error("No audio yet"));
     });
     const defaultSound = soundFile(DEFAULT_SOUND);
+    let score: ExplainerScore | null = null;
+    let scoreWaiting = false;
+    let explainerStartedAt: number | null = null;
+    // A late audio unlock joins the visuals where they are. Suspending the
+    // context stops the old source so a resumed tab cannot play an old beat.
+    const syncScore = () => {
+      const context = audio.current;
+      if (disposed || !explaining.current || explainerStartedAt === null || context?.state !== "running") {
+        score?.stop();
+        score = null;
+        return;
+      }
+      if (score) {
+        score.setVolume(muted.current ? 0 : soundChoice.current.volume / 100);
+        return;
+      }
+      if (muted.current) return;
+      const buffer = sounds.ready(EXPLAINER_SCORE_URL);
+      if (buffer) {
+        score = playExplainerScore(context, buffer, {
+          elapsedMs: Date.now() - explainerStartedAt,
+          volume: soundChoice.current.volume / 100,
+        });
+      } else if (!scoreWaiting) {
+        scoreWaiting = true;
+        void sounds.within(EXPLAINER_SCORE_URL, 20_000).then((loaded) => {
+          scoreWaiting = false;
+          if (loaded) syncScore();
+        });
+      }
+    };
     // Only a screen with sound loads them: the Control Center's mirror never plays one.
     const preload = () => {
       if (!audio.current) return;
       sounds.want(soundChoice.current.url);
       sounds.want(defaultSound);
+      sounds.want(EXPLAINER_SCORE_URL);
+      syncScore();
     };
     preloadSounds.current = preload;
     /**
@@ -182,11 +199,15 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         if (sound && context.state === "running" && !muted.current && Date.now() - asked < STING_LATE_MS) play(sound);
       });
     };
-    /** Steps through the explainer on timers, playing the sting with its intro step. */
+    /** The score follows the whole intro; the real sting still plays on its own cue. */
     const runExplainer = () => {
       explainerTimers.current.forEach(clearTimeout);
       explainerTimers.current = [];
+      score?.stop();
+      score = null;
+      explainerStartedAt = Date.now();
       explaining.current = true;
+      syncScore();
       busyUntil.current = Date.now() + EXPLAINER_MS + 1_000;
       setWipe((count) => count + 1);
       let delay = 0;
@@ -199,6 +220,8 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
       }
       explainerTimers.current.push(setTimeout(() => {
         explaining.current = false;
+        explainerStartedAt = null;
+        syncScore();
         setExplainer(null);
         setWipe((count) => count + 1);
         // A question picked while it played comes in now, in this same update, so it never shows bare first.
@@ -254,6 +277,9 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         soundChoice.current = { volume: setup.stingVolume, url: soundUrl(setup) };
         preload();
         setSettings((current) => JSON.stringify(current) === JSON.stringify(setup) ? current : setup);
+        // An older server sends no QR choice: then the question form, at the size its settings say.
+        const nextQr = readShownQr(data?.screenQr) ?? { ...FORM_QR, size: setup.qrSize };
+        setScreenQr((current) => JSON.stringify(current) === JSON.stringify(nextQr) ? current : nextQr);
         const countFrom = setup.countdown ? setup.countdownFrom : 0;
         const nextMenu = data?.menu === true;
         const nextMessage = readPublicMessage(data?.message);
@@ -320,25 +346,14 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         if (performerSeen.current !== undefined && nextPerformer !== performerSeen.current && !(performerSeen.current && next)) setWipe((count) => count + 1);
         performerSeen.current = nextPerformer;
         setPerformer(nextPerformer);
-        const look = data?.menuCustom;
-        const custom: CustomLook | null = nextMenu && look && typeof look.color === "string" && typeof look.headline === "string"
-          ? {
-            color: look.color, headline: look.headline,
-            note: typeof look.note === "string" ? look.note : "",
-            noteColor: typeof look.noteColor === "string" ? look.noteColor : look.color,
-            font: isMenuFont(look.font) ? look.font : DEFAULT_MENU_FONT,
-            bartender: typeof look.bartender === "string" ? look.bartender : "",
-            bartenderFont: isScriptFont(look.bartenderFont) ? look.bartenderFont : DEFAULT_SCRIPT_FONT,
-            bartenderColor: typeof look.bartenderColor === "string" ? look.bartenderColor : look.color,
-            qrOff: look.qrOff === true,
-            ...customWording(look),
-          }
-          : null;
+        const custom = nextMenu ? readCustomLook(data?.menuCustom) : null;
         const which = nextMenu ? (custom ? "custom" : "standard") : "off";
         if (menuSeen.current !== undefined && which !== menuSeen.current) setWipe((count) => count + 1);
         menuSeen.current = which;
         // Keep the same object while nothing changed, so the board does not re-render every poll.
         setMenuCustom((current) => current && custom && JSON.stringify(current) === JSON.stringify(custom) ? current : custom);
+        const tonight = nextMenu ? readBartenderLook(data?.menuBartender) : null;
+        setMenuBartender((current) => current && tonight && JSON.stringify(current) === JSON.stringify(tonight) ? current : tonight);
         setMenu(nextMenu);
         setMarquee(typeof data?.marquee === "string" && data.marquee ? data.marquee : null);
         const nextBoard = parseLiveBoard(data);
@@ -427,6 +442,8 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
       countdownTimers.current.forEach(clearTimeout);
       explainerTimers.current.forEach(clearTimeout);
       explaining.current = false;
+      score?.stop();
+      score = null;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("online", resume);
@@ -456,7 +473,11 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         const context = new Context();
         // Safari and iPads pause audio when the screen locks or the tab is hidden: the button comes back to say so.
         // Only the current context reports: a replaced or closed one must not flip the button back on.
-        context.onstatechange = () => { if (audio.current === context) setSoundOn(context.state === "running"); };
+        context.onstatechange = () => {
+          if (audio.current !== context) return;
+          setSoundOn(context.state === "running");
+          preloadSounds.current();
+        };
         audio.current = context;
         preloadSounds.current();
       }
@@ -467,6 +488,7 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         () => {
           if (audio.current !== context) return;
           setSoundOn(context.state === "running");
+          preloadSounds.current();
           // Sound started only once someone touched the page: a reload could lose it, so the screen leaves reloading to the host.
           if (soundNeededTap({ tapped, wasRunning, running: context.state === "running" })) soundByTap.current = true;
         },
@@ -530,54 +552,67 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
   }, []);
 
   const qrSrc = `/api/decisions/live/qr${modeQuery(space)}`;
+  // The host's own link or picture that won't load is swapped for the question form's code, at the same size, until it loads again:
+  // the room always has a code to scan, never a broken image.
+  const ownQrBroken = useBrokenImage(screenQr.kind === "form" ? null : screenQr.src);
+  const usableQr: ShownQr = ownQrBroken ? { ...FORM_QR, size: screenQr.size } : screenQr;
+  // The question form's code comes from this screen's own address (it knows its space); the host's link or picture from the poll.
+  const showQrCode: ShownQr = usableQr.kind === "form" ? { ...usableQr, src: qrSrc } : usableQr;
+  // The standard menu's words go with the code that is really up: the question form's own when it stands in for the host's.
+  const menuWords = standardMenuWords(usableQr.kind === "form" ? { ...settings, qrKind: "" } : settings);
+  // The question form's own code failing (a server hiccup) is left off the corner and the Intro until it loads, never drawn broken.
+  const formQrBroken = useBrokenImage(showQr && showQrCode.kind === "form" ? showQrCode.src : null);
+  const cornerQr = showQr && !formQrBroken ? boardQr(showQrCode, "corner") : null;
+  const explainerQr = showQr && !formQrBroken ? boardQr(showQrCode, "explainer") : null;
+  // The custom (daytime) menu turns its pages on this screen's own clock: the full board, then its sections a page at a time, then the full board again.
+  // The standard menu never turns. The drinks keep the same object between polls while unchanged, so the pages do too.
+  const pages = useMemo(() => menuPages(board.drinks ?? DRINK_MENU), [board.drinks]);
+  const daytime = menu && menuCustom !== null;
+  const { page } = useMenuRotation(pages, menuCustom?.rotate ?? null, daytime);
 
   return (
     <>
     {menu ? (
       <main className={`pnc-screen-in select-none ${pointerIdle ? "cursor-none" : ""}`} aria-label="Live show" onDoubleClick={toggleFullscreen}>
-        <DrinkMenu qrSrc={showQr && !menuCustom?.qrOff ? qrSrc : undefined} qrScale={settings.qrSize / 100} marquee={marquee} custom={menuCustom} drinks={board.drinks ?? undefined} marqueeSpeed={board.marqueeSpeed} marqueeColor={board.marqueeColor} />
+        <DrinkMenu
+          qr={showQr ? boardQr(showQrCode, "menu") : null}
+          words={menuWords}
+          marquee={marquee}
+          custom={menuCustom}
+          bartender={menuBartender}
+          drinks={board.drinks ?? undefined}
+          marqueeSpeed={board.marqueeSpeed}
+          marqueeColor={board.marqueeColor}
+          page={daytime ? page : null}
+        />
       </main>
     ) : (
-    <main
-      // A bigger QR code takes more of the bottom band, so questions end above it whatever its size.
-      style={{ "--qr-k": settings.qrSize / 100 } as React.CSSProperties}
-      className={`pnc-screen-in flex h-svh select-none items-center justify-center bg-black px-6 pb-[max(10rem,calc(6rem*var(--qr-k)+3rem))] pt-10 text-white sm:px-12 sm:pb-[max(14rem,calc(10rem*var(--qr-k)+4rem))] ${pointerIdle ? "cursor-none" : ""}`}
-      aria-label="Live show"
-      aria-live="polite"
-      aria-atomic="true"
+    <LiveQuestionScreen
+      question={!message && !intro && countdown === null ? question : null}
+      name={name}
+      namePrefix={settings.namePrefix}
+      qr={cornerQr}
+      qrSize={showQrCode.size}
+      className={pointerIdle ? "cursor-none" : ""}
       onDoubleClick={toggleFullscreen}
-    >
-      <div ref={area} className="flex h-full w-full max-w-6xl items-center justify-center overflow-auto">
-        {message ? (
-          // The host's own message goes over the question or the set until they take it down.
-          <div key={`${message.color}${message.text}`} className="pnc-screen-in h-full w-full">
-            <ScreenMessage text={message.text} color={message.color} />
-          </div>
-        ) : question && !intro && countdown === null ? (
-          // Sized together, so a long question and its name both fit above the QR.
-          <div key={question} ref={text} className="pnc-screen-in w-full text-center">
-            <h1 className="whitespace-pre-wrap break-words leading-tight">{question}</h1>
-            {name ? <p className="mt-[0.6em] break-words text-[0.55em] font-semibold leading-tight text-white/75">— {name}</p> : null}
-          </div>
-        ) : !question && performer && !intro && countdown === null ? (
-          <div key={performer} className="pnc-screen-in w-full text-center">
-            <p className="font-[family-name:var(--pnc-heading)] text-[min(4vw,5vh)] uppercase tracking-[0.3em] text-[#ff2e4d]">{settings.stageLabel}</p>
-            <h1 className="mt-[0.2em] break-words font-[family-name:var(--pnc-heading)] text-[min(11vw,20vh)] leading-none">{performer}</h1>
-          </div>
-        ) : null}
-      </div>
-      {space === "rehearsal" ? (
+      cornerContent={space === "rehearsal" ? (
         <p className="fixed left-3 top-3 rounded bg-amber-300 px-3 py-1 text-sm font-bold uppercase tracking-widest text-black sm:left-4 sm:top-4">
           Rehearsal
         </p>
       ) : null}
-      {showQr ? (
-        <div className="fixed bottom-3 right-3 bg-white p-3 sm:bottom-4 sm:right-4">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={qrSrc} alt="Scan to submit your question" width={160} height={160} className="h-[calc(6rem*var(--qr-k))] w-[calc(6rem*var(--qr-k))] sm:h-[calc(10rem*var(--qr-k))] sm:w-[calc(10rem*var(--qr-k))]" />
+    >
+      {message ? (
+        // The host's own message goes over the question or the set until they take it down.
+        <div key={`${message.color}${message.text}`} className="pnc-screen-in h-full w-full">
+          <ScreenMessage text={message.text} color={message.color} />
+        </div>
+      ) : !question && performer && !intro && countdown === null ? (
+        <div key={performer} className="pnc-screen-in w-full text-center">
+          <p className="font-[family-name:var(--pnc-heading)] text-[min(4vw,5vh)] uppercase tracking-[0.3em] text-[#ff2e4d]">{settings.stageLabel}</p>
+          <h1 className="mt-[0.2em] break-words font-[family-name:var(--pnc-heading)] text-[min(11vw,20vh)] leading-none">{performer}</h1>
         </div>
       ) : null}
-    </main>
+    </LiveQuestionScreen>
     )}
     {countdown !== null && !menu && !message && !explainer ? (
       <div className="fixed inset-0 z-40 flex items-center justify-center bg-black text-white" aria-hidden="true">
@@ -585,21 +620,22 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
       </div>
     ) : null}
     {intro && !menu && !message && !explainer ? <BadDecisionIntro word={settings.introWord} /> : null}
-    {explainer ? <Explainer step={explainer} qrSrc={showQr ? qrSrc : undefined} qrScale={settings.qrSize / 100} look={settings} /> : null}
-    {segmentEnd !== null && settings.timer ? (
+    {explainer ? <Explainer step={explainer} qr={explainerQr} cornerQr={cornerQr} qrSize={showQrCode.size} look={settings} /> : null}
+    {/* The show's clocks and prompts stay off the daytime menu: nothing about the show is on it. */}
+    {segmentEnd !== null && settings.timer && !daytime ? (
       <p className="pointer-events-none fixed bottom-3 left-1/2 z-40 -translate-x-1/2 rounded-md bg-black/70 px-3 py-1 font-[family-name:var(--pnc-heading)] text-lg tabular-nums text-white/80 sm:bottom-4 sm:text-2xl" aria-hidden="true">
         {segmentClock(segmentLeft)}
       </p>
     ) : null}
     {wipe ? <div key={wipe} className="pnc-wipe" aria-hidden="true" /> : null}
-    {/* Outside <main>, so it is not read out with the question. Not while the host has muted the sound on purpose. */}
-    {!mirrored && !soundOn && settings.sound ? (
+    {/* Outside <main>, so it is not read out with the question. Not while the host has muted the sound on purpose, nor over the daytime menu, which plays none. */}
+    {!mirrored && !soundOn && settings.sound && !daytime ? (
       <button
         type="button"
         onDoubleClick={(event) => event.stopPropagation()}
         className={`fixed bottom-16 left-3 z-30 rounded-md border border-[#ff2e4d] bg-black/80 px-4 py-2 text-sm font-semibold text-white sm:bottom-[4.5rem] sm:left-4`}
       >
-        Sound is off. Tap to turn it on
+        {settings.soundOffPrompt}
       </button>
     ) : null}
     {canGoFullscreen && !(fullscreen && pointerIdle) ? (
@@ -609,7 +645,7 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         onDoubleClick={(event) => event.stopPropagation()}
         className={`fixed bottom-3 left-3 rounded-md border border-white/30 bg-black/70 px-4 py-2 text-sm text-white transition-opacity sm:bottom-4 sm:left-4 ${pointerIdle ? "pointer-events-none opacity-0" : "opacity-100"}`}
       >
-        {fullscreen ? "Exit full screen" : "Full screen (F)"}
+        {fullscreen ? settings.fullscreenExit : settings.fullscreenEnter}
       </button>
     ) : null}
     </>

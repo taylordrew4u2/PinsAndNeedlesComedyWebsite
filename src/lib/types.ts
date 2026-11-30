@@ -140,9 +140,9 @@ export type AboutPage = {
 export type ShopPage = {
   heading: string;
   intro: string;
-  /** Paste a Shopify Buy Button / iframe snippet here. Rendered as-is. */
+  /** Backup embed snippet (iframe/HTML), shown only when no Printify products load. */
   embedHtml: string;
-  /** Fallback: a plain link out to the Shopify storefront. */
+  /** Fallback: a plain link out to another storefront. */
   storefrontUrl: string;
   storefrontLabel: string;
   embedHeight: number;
@@ -180,6 +180,10 @@ export type ShowStatus = "scheduled" | "sold-out" | "postponed" | "cancelled";
 /** Everything about one night: when, where, who, how to get in, and what happened. */
 export type Show = {
   id: string;
+  /** Public request-time overlay identity; never written into admin content. */
+  showrunnerId?: string;
+  /** Linked public lineup could not be read, distinct from a successful empty bill. */
+  lineupUnavailable?: boolean;
   slug: string;
   title: string;
   tagline: string;
