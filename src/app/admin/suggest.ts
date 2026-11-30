@@ -178,7 +178,7 @@ export function suggestFor(
         `Browse the official ${brand} shop for merchandise and product details.`,
         `${content.shop.heading} ${content.shop.intro} merch t-shirt tote cap`,
         "/shop",
-        ["comedy merch", "tattoo comedy t-shirt", taylorKeyword(content.about.producers)]
+        ["comedy merch", "stand-up comedy t-shirt", taylorKeyword(content.about.producers)]
       );
     case "about":
       return make(

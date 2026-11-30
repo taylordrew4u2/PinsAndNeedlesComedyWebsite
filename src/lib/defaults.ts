@@ -40,7 +40,7 @@ const post = (seed: SeedPost): Post => {
       keywords: [
         "pins and needles comedy",
         "nyc comedy show",
-        "tattoo comedy",
+        "nyc stand-up comedy",
         taylorKeyword(PRODUCERS),
         ...seed.tags,
       ],
@@ -96,7 +96,7 @@ export const defaultContent: Content = {
       keywords: [
         "pins and needles comedy",
         "nyc comedy show",
-        "tattoo comedy",
+        "nyc stand-up comedy",
         "underground stand-up",
         "brooklyn comedy",
         "alternative comedy nyc",
@@ -214,7 +214,7 @@ export const defaultContent: Content = {
       keywords: [
         "pins and needles comedy news",
         "nyc comedy show recap",
-        "tattoo comedy lineup",
+        "nyc stand-up lineup",
         "edinburgh fringe comedy",
         taylorKeyword(PRODUCERS),
       ],
@@ -247,7 +247,7 @@ export const defaultContent: Content = {
         "pins and needles comedy shows",
         "nyc comedy show tickets",
         "brooklyn comedy tonight",
-        "tattoo comedy lineup",
+        "nyc stand-up lineup",
         taylorKeyword(PRODUCERS),
       ],
       canonical: `${SITE_URL}/shows`,
@@ -278,7 +278,7 @@ export const defaultContent: Content = {
       keywords: [
         "pins and needles comedy merch",
         "comedy t-shirt",
-        "tattoo comedy merch",
+        "stand-up comedy merch",
         "nyc comedy merch",
         taylorKeyword(PRODUCERS),
       ],
@@ -321,7 +321,7 @@ From **Stripped Down for Stand-Up**, our original show where tattooed comics str
         "about pins and needles comedy",
         "taylor drew comedy",
         "nyc alternative comedy",
-        "tattoo comedy show",
+        "nyc stand-up comedy show",
         taylorKeyword(PRODUCERS),
       ],
       canonical: `${SITE_URL}/about`,
