@@ -107,7 +107,7 @@ export async function POST() {
         const clean = sanitizeSubmission({ decision: messageFromForward(textFromMime(raw)) });
 
         if (clean) {
-          await addSubmission(clean.decision, "");
+          await addSubmission(clean.decision, "", "live", "text");
           added += 1;
         } else {
           skipped += 1;
