@@ -7,6 +7,7 @@ import { hallNavigation } from "./hall-of-fame";
 import { merge } from "./merge";
 import { upgradeBrandCopy } from "./brand-copy";
 import { upgradePostTitles } from "./post-renames";
+import { cleanSeoWording } from "./seo-wording";
 import { healAssetPaths } from "./assets";
 import {
   checkAccess as githubCheckAccess,
@@ -70,7 +71,7 @@ export function requireGithub() {
  * .webp that is no longer in the repository.
  */
 function normalize(content: Content): Content {
-  const healed = healAssetPaths(upgradeBrandCopy(content, defaultContent));
+  const healed = healAssetPaths(cleanSeoWording(upgradeBrandCopy(content, defaultContent), defaultContent));
   return {
     ...healed,
     site: { ...healed.site, nav: hallNavigation(healed.site.nav, healed.hallOfFame).filter((item) => isPublicNavigation(item.href)) },
