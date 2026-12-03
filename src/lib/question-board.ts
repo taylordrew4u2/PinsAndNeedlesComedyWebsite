@@ -82,11 +82,12 @@ function byArrival(a: Submission, b: Submission): number {
   return (a.createdAt || "").localeCompare(b.createdAt || "") || a.id.localeCompare(b.id);
 }
 
-/** The rows a tab and a search show. "Shown" includes the one on screen now. */
+/** The rows a tab and a search show. "Shown" includes the one on screen now; "All" leaves out the archive. */
 export function filterRows(rows: BoardRow[], filter: Filter, query: string): BoardRow[] {
   return rows.filter(({ question, place }) => {
     if (!matchesSearch(question, query)) return false;
-    if (filter === "all") return true;
+    // Archived questions stay out of sight unless the Archived tab is asked for.
+    if (filter === "all") return place.at !== "archived";
     if (filter === "sets") return place.at === "set";
     if (filter === "shown") return place.at === "shown" || place.at === "screen";
     return place.at === filter;

@@ -284,6 +284,72 @@ export async function writeFile(
 }
 
 /**
+ * Write many files in ONE commit, through the Git Data API.
+ *
+ * Archiving a night's pile through the Contents API was one commit per
+ * question, and those commits raced each other for the branch: GitHub
+ * refused them with 409 "is at <commit> but expected <commit>" until the
+ * retries ran out and the fresh show failed. One tree and one commit moves
+ * the branch once. If something else moved it in between, the ref update is
+ * refused as not a fast forward and the whole thing is rebuilt on the new
+ * head, a few times, before it gives up.
+ */
+export async function writeFiles(
+  config: GithubConfig,
+  files: { path: string; bytes: Buffer }[],
+  message: string,
+  fetchImpl: Fetcher = fetch
+): Promise<void> {
+  if (!files.length) return;
+  const clean = files.map((file) => ({ path: safePath(file.path), bytes: file.bytes }));
+  const base = `${config.api}/repos/${config.owner}/${config.repo}/git`;
+  const json = { ...headers(config, "application/vnd.github+json"), "Content-Type": "application/json" };
+  const call = async <T>(url: string, init: RequestInit, what: string): Promise<T> => {
+    const response = await fetchImpl(url, { cache: "no-store", ...init, headers: json });
+    if (!response.ok) {
+      const error = new Error(`GitHub ${what} failed (${response.status}): ${await response.text()}`) as Error & { status?: number };
+      error.status = response.status;
+      throw error;
+    }
+    return (await response.json()) as T;
+  };
+  const refUrl = `${base}/refs/heads/${urlPath(config.branch)}`;
+
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      const ref = await call<{ object: { sha: string } }>(`${base}/ref/heads/${urlPath(config.branch)}`, {}, "branch read");
+      const head = ref.object.sha;
+      const commit = await call<{ tree: { sha: string } }>(`${base}/commits/${head}`, {}, "commit read");
+      const tree = await call<{ sha: string }>(`${base}/trees`, {
+        method: "POST",
+        body: JSON.stringify({
+          base_tree: commit.tree.sha,
+          tree: clean.map((file) => ({ path: file.path, mode: "100644", type: "blob", content: file.bytes.toString("utf8") })),
+        }),
+      }, "tree write");
+      const made = await call<{ sha: string }>(`${base}/commits`, {
+        method: "POST",
+        body: JSON.stringify({ message, tree: tree.sha, parents: [head] }),
+      }, "commit write");
+      try {
+        await call(refUrl, { method: "PATCH", body: JSON.stringify({ sha: made.sha, force: false }) }, "branch update");
+        return;
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        // Another save moved the branch first: build again on top of it.
+        if ((status === 422 || status === 409) && attempt < WRITE_ATTEMPTS) {
+          await retryPause(attempt);
+          continue;
+        }
+        throw error;
+      }
+    }
+  } finally {
+    for (const file of clean) forget(fileKey(config, file.path));
+  }
+}
+
+/**
  * Create a file only if it is not there yet: true when this call made it,
  * false when it already existed. Unlike writeFile it never retries with the
  * current sha, so a starting value can never replace something just saved.

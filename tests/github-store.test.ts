@@ -13,6 +13,7 @@ import {
   urlPath,
   writeFile,
   conflictSha,
+  writeFiles,
 } from "../src/lib/github-store.ts";
 
 const config = { token: "t", owner: "o", repo: "r", branch: "main", api: "https://api.github.com" };
@@ -375,4 +376,49 @@ test("a big upload is not held in memory, so the next read downloads it again", 
   await readFile(config, "uploads/huge.png", fetchImpl);
   await readFile(config, "uploads/huge.png", fetchImpl);
   assert.deepEqual(sent, [undefined, undefined]);
+});
+
+test("writeFiles saves many files in one commit and moves the branch once", async () => {
+  const { fetchImpl, calls } = fakeGithub([
+    { status: 200, body: { object: { sha: "head" } } },
+    { status: 200, body: { tree: { sha: "basetree" } } },
+    { status: 201, body: { sha: "newtree" } },
+    { status: 201, body: { sha: "newcommit" } },
+    { status: 200, body: {} },
+  ]);
+  await writeFiles(config, [
+    { path: "submissions/a.json", bytes: Buffer.from('{"a":1}') },
+    { path: "submissions/b.json", bytes: Buffer.from('{"b":2}') },
+  ], "Archive 2 questions", fetchImpl);
+  assert.equal(calls.length, 5);
+  assert.match(calls[0].url, /\/git\/ref\/heads\/main$/);
+  const tree = calls[2].body as { base_tree: string; tree: { path: string; content: string }[] };
+  assert.equal(tree.base_tree, "basetree");
+  assert.deepEqual(tree.tree.map((entry) => entry.path), ["submissions/a.json", "submissions/b.json"]);
+  assert.deepEqual(calls[3].body, { message: "Archive 2 questions", tree: "newtree", parents: ["head"] });
+  assert.equal(calls[4].method, "PATCH");
+  assert.deepEqual(calls[4].body, { sha: "newcommit", force: false });
+});
+
+test("writeFiles rebuilds on the new head when the branch moved under it", async () => {
+  const round = [
+    { status: 200, body: { object: { sha: "head" } } },
+    { status: 200, body: { tree: { sha: "t" } } },
+    { status: 201, body: { sha: "tree" } },
+    { status: 201, body: { sha: "commit" } },
+  ];
+  const { fetchImpl, calls } = fakeGithub([
+    ...round,
+    { status: 422, body: { message: "Update is not a fast forward" } },
+    ...round,
+    { status: 200, body: {} },
+  ]);
+  await writeFiles(config, [{ path: "submissions/a.json", bytes: Buffer.from("{}") }], "msg", fetchImpl);
+  assert.equal(calls.length, 10);
+});
+
+test("writeFiles with nothing to write makes no calls", async () => {
+  const { fetchImpl, calls } = fakeGithub([{ status: 500, body: {} }]);
+  await writeFiles(config, [], "msg", fetchImpl);
+  assert.equal(calls.length, 0);
 });
