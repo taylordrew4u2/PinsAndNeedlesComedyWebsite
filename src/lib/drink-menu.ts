@@ -134,7 +134,7 @@ export const DRINK_MENU: DrinkSection[][] = [
   ],
 ];
 
-/** What runs around the drink menu when the host has not set a marquee of their own. */
+/** What runs across the top of the drink menu when the host has not set a marquee of their own. */
 export const DEFAULT_MARQUEE = "Pins & Needles Comedy";
 
 /** Longest marquee the Control Center accepts; long enough for a plug, short enough to read. */
@@ -259,8 +259,8 @@ export function rotateSectionMs(id: unknown): number {
 export type RotationTiming = { fullMs: number; sectionMs: number };
 
 /**
- * Whether the drink menu is up and which one, the marquee that runs around
- * it, and the custom menu's look (empty for the defaults; an empty note,
+ * Whether the drink menu is up and which one, the marquee across its top,
+ * and the custom menu's look (empty for the defaults; an empty note,
  * headline or bartender is none, and an empty note or name colour follows
  * the text colour).
  */

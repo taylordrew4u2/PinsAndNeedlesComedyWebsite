@@ -41,7 +41,7 @@ function speedLabel(id: string): string {
 }
 
 /**
- * The show-night marquee that runs around the standard drink menu: its text,
+ * The show-night marquee across the top of the standard drink menu: its text,
  * and, for both menus, on or off (off, the band goes and the menu fills the
  * screen), how fast, and in what colour. The daytime custom menu's own text
  * is in its card, so this card never sends it. One Save covers all of it,
@@ -93,7 +93,7 @@ export default function MarqueeCard({ live, showLive, busy, save, onPhase, custo
         <SaveBadge dirty={dirty} memo={memo} fresh={fresh} />
       </summary>
       <form className="mt-3" onSubmit={(event) => { event.preventDefault(); void submit(value); }}>
-        <p className="text-sm text-neutral-400">Runs around the edge of the screen while the standard (show-night) drink menu is up. Nothing changes on screen until you press Save.</p>
+        <p className="text-sm text-neutral-400">Runs upright across the top while the standard (show-night) drink menu is up. Nothing changes on screen until you press Save.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-white/15 px-3 py-2">
           <p className="min-w-0 flex-1 basis-56 text-xs text-neutral-400">
             The 🌞 daytime menu has its own marquee box{custom ? ` (now “${custom}”)` : " (none until you write one)"}. On, off, speed and colour here go for both.

@@ -1,0 +1,6 @@
+.stillMarquee { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .movingMarquee { display: none; }
+  .stillMarquee { display: block; }
+}
