@@ -9,6 +9,8 @@ import BartenderField, { type BartenderChange } from "./BartenderField";
 import CustomMenuCard from "./CustomMenuCard";
 import DrinkListCard from "./DrinkListCard";
 import MarqueeCard from "./MarqueeCard";
+import MenuLayoutCard from "./MenuLayoutCard";
+import { readMenuLayout, type MenuLayout } from "@/lib/menu-layout";
 import { boardDrinks, parseDrinkList, type DrinkList } from "@/lib/drink-list";
 import { menuPages } from "@/lib/menu-rotation";
 import type { SavePhase } from "@/lib/save-state";
@@ -64,6 +66,8 @@ type State = {
   manualClosed: boolean;
   /** The host's drink list, shown by both menus; null while it is the printed menu. */
   drinks: DrinkList | null;
+  /** Shared positions for both drink menus; missing on an older server. */
+  menuLayout?: MenuLayout | null;
 } & MenuView;
 /** The one open editor: which question, and where it was opened (the waiting list, the shown list, or the "On screen" box). */
 type Editing = { at: "pile" | "shown" | "screen"; id: string };
@@ -113,6 +117,7 @@ const JUMPS: readonly { id: string; label: string; focus?: string }[] = [
   { id: "screen-words-card", label: "✏️ Screen words" },
   { id: "show-qr-card", label: "🔳 Show QR" },
   { id: "custom-menu-card", label: "🌞 Daytime menu" },
+  { id: "menu-layout-card", label: "↔ Arrange menu" },
   { id: "drink-list-card", label: "🍸 Drink list" },
   { id: "marquee-card", label: "🎞️ Marquee" },
 ];
@@ -123,7 +128,7 @@ const JUMPS: readonly { id: string; label: string; focus?: string }[] = [
  * cards read them as given, and one missing would take the page down mid-show.
  */
 function withDefaults(data: State): State {
-  return { ...data, ...readMenuView(data, NO_MENU_VIEW), drinks: parseDrinkList(data.drinks) };
+  return { ...data, ...readMenuView(data, NO_MENU_VIEW), drinks: parseDrinkList(data.drinks), menuLayout: readMenuLayout(data.menuLayout) };
 }
 
 /**
@@ -386,6 +391,12 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       takeMenu(data);
       setNotice(data.menu && data.menuStyle === "custom" ? "Custom menu saved. The live screen has it now." : "Custom menu saved. It shows when you put the custom menu up.");
     }, "Could not save the custom menu.");
+
+  const saveMenuLayout = (menuLayout: MenuLayout | null) =>
+    change(API, { menuLayout }, (data) => {
+      setState((current) => current ? { ...current, menuLayout: readMenuLayout(data.menuLayout) } : current);
+      setNotice(state?.menu ? "Menu layout saved. The live screen has it now." : "Menu layout saved for both drink menus.");
+    }, "Could not save the menu layout.");
 
   /** Tonight's bartender (and the words over the name): the custom menu's settings, with their own notice. */
   const saveBartender = (bartender: BartenderChange) =>
@@ -902,6 +913,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
             {state ? (
               <DrinkListCard
                 saved={state.drinks}
+                layout={state.menuLayout ?? null}
                 live={state.menu}
                 qr={state.pageLive ? boardQr(previewQr(screenSettings), "menu") : null}
                 words={standardMenuWords(screenSettings)}
@@ -1069,7 +1081,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
 
           <section aria-labelledby="setup-heading" className="min-w-0 lg:col-start-1 lg:row-start-2 xl:col-start-3 xl:row-start-1 xl:relative xl:min-h-0 xl:overflow-y-auto xl:pr-2">
             <h2 id="setup-heading" className="text-xs uppercase tracking-widest text-neutral-400">Setup</h2>
-            <p className="mt-1 text-sm text-neutral-500">Best done before the show. The show QR&rsquo;s size is right here. Every word the screens show, where the QR leads, the daytime menu and the marquee each have a card below, or a chip under the live screen.</p>
+            <p className="mt-1 text-sm text-neutral-500">Best done before the show. Arrange the menu, change its words and QR, or set up the daytime menu and marquee in the cards below, or a chip under the live screen.</p>
             {state ? (
               <MenuQrSizeCard
                 saved={screenSettings.qrSize}
@@ -1114,6 +1126,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
             {state ? (
               <CustomMenuCard
                 saved={customSettingsOf(state)}
+                layout={state.menuLayout ?? null}
                 marqueeStyle={{ on: state.marqueeOn, speed: state.marqueeSpeed, color: state.marqueeColor }}
                 drinks={state.drinks}
                 samePriceLine={state.menuSamePriceLine}
@@ -1122,6 +1135,19 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 save={saveCustomMenu}
                 editBartender={() => openCard("bartender-field", "#bartender-name")}
                 onPhase={phaseOf("custom-menu-card")}
+              />
+            ) : null}
+
+            {state ? (
+              <MenuLayoutCard
+                saved={state.menuLayout ?? null}
+                view={state}
+                screen={screenSettings}
+                drinks={state.drinks}
+                pageLive={state.pageLive}
+                busy={busy}
+                save={saveMenuLayout}
+                onPhase={phaseOf("menu-layout-card")}
               />
             ) : null}
 

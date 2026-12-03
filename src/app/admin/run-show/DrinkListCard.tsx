@@ -12,10 +12,12 @@ import {
   type DrinkList, type ListDrink, type ListSection,
 } from "@/lib/drink-list";
 import { SaveBadge, SaveButton, useSaveTracker } from "./SaveBadge";
+import type { MenuLayout } from "@/lib/menu-layout";
 
 type Props = {
   /** The saved list; null while it is the printed menu. */
   saved: DrinkList | null;
+  layout?: MenuLayout | null;
   /** A drink menu is on the live screen right now, so a save shows at once. */
   live: boolean;
   /** The show screens' QR as the standard menu draws it, for the preview; null while the screen shows none. */
@@ -49,7 +51,7 @@ const INPUT = `${TAP} rounded-md border border-white/30 bg-black px-2.5 py-1.5 t
  * puts the venue's printed list back. Nothing is ever sold out. The badge in
  * the summary says whether it is all saved, even while the card is folded.
  */
-export default function DrinkListCard({ saved, live, qr, words, bartender, busy, save, samePriceLine, saveSamePriceLine, onPhase }: Props) {
+export default function DrinkListCard({ saved, layout, live, qr, words, bartender, busy, save, samePriceLine, saveSamePriceLine, onPhase }: Props) {
   // The whole list as the host is editing it; null until they change something, so the saved list shows.
   const [draft, setDraft] = useState<DrinkList | null>(null);
   // The saved list that edit started from (null: the printed menu), to tell when another screen has changed the list underneath it.
@@ -185,7 +187,7 @@ export default function DrinkListCard({ saved, live, qr, words, bartender, busy,
         ))}
 
         <div className="relative mt-4 aspect-video w-full overflow-hidden rounded-md border border-white/15" aria-label="Preview of the drink menu">
-          <DrinkMenu contained drinks={board} qr={qr} words={words} bartender={bartender} onFit={setFit} />
+          <DrinkMenu contained layout={layout} drinks={board} qr={qr} words={words} bartender={bartender} onFit={setFit} />
         </div>
         <p className={`mt-2 text-xs ${fit.fits ? "text-neutral-500" : "text-amber-200"}`}>
           {!fit.fits

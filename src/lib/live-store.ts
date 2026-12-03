@@ -7,6 +7,7 @@ import { createFile as githubCreate, readFile as githubRead, writeFile as github
 import { parseDrinkList, type DrinkList } from "./drink-list";
 import { parseSelection, type LiveSelection } from "./live-selection";
 import { parseMenuState, type MenuState } from "./drink-menu";
+import { readMenuLayout as parseMenuLayout, validateMenuLayout, type MenuLayout } from "./menu-layout";
 import { parseExplainer } from "./explainer";
 import { parseLineup, type Lineup } from "./segment";
 import { storagePrefix, type Space } from "./space";
@@ -136,6 +137,22 @@ export async function writeMenu(change: Partial<MenuState>, space: Space = "live
         : next.on ? `Put the ${next.style} drink menu on screen` : "Take the drink menu off screen";
   await writeRecord(menuKeyOf(space), next, message);
   return next;
+}
+
+/** The board geometry is independent of menu content and of which menu is up. */
+function menuLayoutKeyOf(space: Space): string {
+  return `${storagePrefix(space)}live-show/menu-layout.json`;
+}
+
+export async function readMenuLayout(space: Space = "live"): Promise<MenuLayout | null> {
+  return parseMenuLayout(await readRecord(menuLayoutKeyOf(space), { value: null, message: "Start the menu layout record" }));
+}
+
+export async function writeMenuLayout(layout: MenuLayout | null, space: Space = "live"): Promise<MenuLayout | null> {
+  const parsed = validateMenuLayout(layout);
+  if ("error" in parsed) throw new Error(parsed.error);
+  await writeRecord(menuLayoutKeyOf(space), parsed.layout, parsed.layout ? "Update the drink menu layout" : "Reset the drink menu layout");
+  return parsed.layout;
 }
 
 /** live-show/explainer.json: when the host last started the "Intro" explainer. */

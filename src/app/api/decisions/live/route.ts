@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { readExplainer, readLineup, readLiveSelection, readMenu } from "@/lib/live-store";
+import { readExplainer, readLineup, readLiveSelection, readMenu, readMenuLayout } from "@/lib/live-store";
 import { readDrinks } from "@/lib/live-store";
 import { segmentScreen, segmentStatus } from "@/lib/segment";
 import { freshExplainer } from "@/lib/explainer";
@@ -26,8 +26,8 @@ async function readLiveRecords(space: Space) {
   const screenReads = Promise.all([readScreen(space), readMessage(space), readSoundTest(space)]);
   screenReads.catch(() => {});
   const [stored, menu, explainer, lineup] = await Promise.all([readLiveSelection(space), readMenu(space), readExplainer(space), readLineup(space)]);
-  const [[screenSettings, message, soundTest], drinks] = await Promise.all([screenReads, menu.on ? readDrinks(space) : null]);
-  return { stored, menu, explainer, lineup, screenSettings, message, soundTest, drinks };
+  const [[screenSettings, message, soundTest], drinks, menuLayout] = await Promise.all([screenReads, menu.on ? readDrinks(space) : null, menu.on ? readMenuLayout(space) : null]);
+  return { stored, menu, explainer, lineup, screenSettings, message, soundTest, drinks, menuLayout };
 }
 
 /**
@@ -50,7 +50,7 @@ const shared = new SharedReads<Awaited<ReturnType<typeof readLiveRecords>>>(1_00
 export async function GET(request: Request) {
   const space = spaceOf(new URL(request.url).searchParams.get("mode"));
   try {
-    const { stored, menu, explainer, lineup, screenSettings, message, soundTest, drinks } = await shared.get(space, liveWrites(), () => readLiveRecords(space));
+    const { stored, menu, explainer, lineup, screenSettings, message, soundTest, drinks, menuLayout } = await shared.get(space, liveWrites(), () => readLiveRecords(space));
     const now = Date.now();
     // A running set owns the screen: the performer's name, then only the slot that is up now — never the ones still to come.
     const screen = segmentScreen(lineup, now);
@@ -61,6 +61,7 @@ export async function GET(request: Request) {
       // Which question is up, without saying which submission it is, so a fix to its words is not taken for a new one.
       questionKey: selection ? createHash("sha256").update(selection.submissionId).digest("base64url").slice(0, 16) : null,
       menu: menu.on,
+      menuLayout: menu.on ? menuLayout : null,
       marquee: liveMarquee(menu),
       // The custom menu's look, with its own QR (a host's link as a signed code address, or their picture); null for none.
       // It carries qrOff: true as well: a screen from before this update draws the question-form code unless it sees that,

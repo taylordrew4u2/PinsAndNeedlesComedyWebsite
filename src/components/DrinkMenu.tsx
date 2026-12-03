@@ -8,12 +8,14 @@ import { boardQr, type BoardQr } from "@/lib/screen-qr";
 import { PRINTED_WORDS } from "@/lib/screen-settings";
 import { MENU_FONT_FAMILY, SCRIPT_FONT_FAMILY } from "./menu-font-faces";
 import styles from "./DrinkMenu.module.css";
+import { MENU_WIDTH, MENU_HEIGHT, MENU_SCREEN_PADDING, type MenuLayout } from "@/lib/menu-layout";
+import { useMenuPlacements } from "./useMenuPlacements";
 
 /** Designed at TV size and scaled as one piece, so every screen matches. */
-const WIDTH = 1920;
-const HEIGHT = 1080;
+const WIDTH = MENU_WIDTH;
+const HEIGHT = MENU_HEIGHT;
 /** Keep the whole menu, including its marquee, clear of the screen edges. */
-const SCREEN_PADDING = 24;
+const SCREEN_PADDING = MENU_SCREEN_PADDING;
 const BOARD_BG = "#000";
 const MUTED = "#BDBDBD";
 const RULE = "#6E6E6E";
@@ -91,8 +93,11 @@ const IMAGE_RETRY_MS = 60_000;
  * sections in big type. The venue, QR and service footer stay in place. A QR or picture that won't load
  * is left off, with its wording, rather than drawn broken.
  */
-export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, bartender: standardBartender, contained, drinks = DRINK_MENU, marqueeSpeed = DEFAULT_MARQUEE_SPEED, marqueeColor, page, onFit }: {
+export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, bartender: standardBartender, contained, drinks = DRINK_MENU, marqueeSpeed = DEFAULT_MARQUEE_SPEED, marqueeColor, page, onFit, layout: menuLayout, onLayoutMeasure }: {
   qr?: BoardQr | null;
+  /** Saved positions and sizes; null follows the automatic arrangement. */
+  layout?: MenuLayout | null;
+  onLayoutMeasure?: (regions: MenuLayout) => void;
   /** Tonight's bartender on the standard menu; the custom menu takes its own from `custom`. */
   bartender?: BartenderLook | null;
   words?: BoardWords;
@@ -106,6 +111,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
   onFit?: (fit: { size: number; fits: boolean; panelFits: boolean }) => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
+  const board = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const service = useRef<HTMLDivElement>(null);
@@ -147,7 +153,9 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
   const report = useRef(onFit);
   useEffect(() => { report.current = onFit; }, [onFit]);
   // Everything that changes how much room the drinks take; the fit is worked out again when it does.
-  const layout = JSON.stringify([page?.key, columns, family, k, note, bartender, tonight?.font, bartenderLabel, panelWidth, code?.src, code?.side, custom?.headline, heading, caption, title, link]);
+  const layoutKey = JSON.stringify([page?.key, columns, family, k, note, bartender, tonight?.font, bartenderLabel, panelWidth, code?.src, code?.side, custom?.headline, heading, caption, title, link]);
+  const placements = useMenuPlacements(board, menuLayout, onLayoutMeasure, layoutKey, scale);
+  const manual = Boolean(menuLayout && Object.keys(menuLayout).length);
 
   useLayoutEffect(() => {
     const box = frame.current;
@@ -179,6 +187,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
     };
     const fit = () => {
       if (!active) return;
+      placements.reset();
       let size = 1;
       apply(size);
       if (overflows(box)) {
@@ -216,6 +225,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
         }
       }
       const result = { size, fits: !overflows(box) && (!footer || !overflows(footer)), panelFits: !overflows(qrPanel) };
+      placements.measure();
       if (JSON.stringify(result) !== last) {
         last = JSON.stringify(result);
         report.current?.(result);
@@ -230,33 +240,37 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
     void document.fonts.ready.then(fit);
     document.fonts.addEventListener("loadingdone", fit);
     return () => { active = false; observer.disconnect(); document.fonts.removeEventListener("loadingdone", fit); };
-  }, [layout, scale]);
+  }, [layoutKey, scale, placements]);
 
   return (
     <div ref={frame} className={`${contained ? "absolute" : "fixed"} inset-0 flex items-center justify-center overflow-hidden bg-black`}>
       <div
+        ref={board}
         aria-label="Drink menu"
+        data-custom-layout={manual || undefined}
         style={{
           width: WIDTH, height: HEIGHT, flexShrink: 0, transform: `scale(${scale})`, transformOrigin: "center",
           boxSizing: "border-box", padding: 28, background: BOARD_BG, color: custom?.color ?? "#fff", fontFamily: family, lineHeight: 1.15, position: "relative", display: "flex", flexDirection: "column", gap: marquee ? 18 : 0,
         }}
       >
-        {marquee ? <Marquee text={marquee} color={marqueeColor || (custom?.color ?? "#fff")} speed={marqueeSpeed} family={family} fontSize={z(28)} /> : null}
+        {marquee ? <Marquee text={marquee} color={marqueeColor || (custom?.color ?? "#fff")} speed={marqueeSpeed} family={family} fontSize={z(28)} regionRef={placements.bind.marquee} /> : null}
         <div style={{
-          width: "100%", flex: 1, minHeight: 0, boxSizing: "border-box", border: `1px solid ${RULE}`, display: "flex",
+          width: "100%", flex: 1, minHeight: 0, boxSizing: "border-box", border: `1px solid ${manual ? "transparent" : RULE}`, display: "flex",
         }}>
-          <div ref={panel} style={{ width: panelWidth, flexShrink: 0, boxSizing: "border-box", borderRight: `1px solid ${RULE}`, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p(24), padding: "80px 40px" }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/pixelated-records-logo.png" alt="Pixelated Records" width={310} height={158} style={{ width: p(310), maxWidth: "100%", height: "auto", display: "block", flexShrink: 0 }} />
-            <div style={{ fontSize: p(z(34)), fontWeight: 500, letterSpacing: "0.5em", marginRight: "-0.5em", textTransform: "uppercase", overflowWrap: "anywhere" }}>{heading}</div>
-            {code ? <div style={{ width: 64, height: 1, background: RULE, margin: `${p(20)} 0 ${p(16)}`, flexShrink: 0 }} /> : null}
-            {/* The custom line belongs to the QR ("scan here"): no QR, no line. */}
-            {custom?.headline && code ? (
-              <div style={{ fontSize: p(z(34)), fontWeight: 700, lineHeight: 1.12, letterSpacing: "0.03em", textTransform: "uppercase", textAlign: "center", overflowWrap: "anywhere", maxWidth: 300 }}>
-                {custom.headline}
-              </div>
-            ) : null}
-            {code ? (
+          <div ref={panel} style={{ width: panelWidth, flexShrink: 0, boxSizing: "border-box", borderRight: `1px solid ${manual ? "transparent" : RULE}`, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p(24), padding: "80px 40px" }}>
+            <div ref={(node) => placements.bind.brand(node)} data-menu-region="brand" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: p(24), width: "fit-content", maxWidth: "100%", flexShrink: 0 }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/pixelated-records-logo.png" alt="Pixelated Records" width={310} height={158} style={{ width: p(310), maxWidth: "100%", height: "auto", display: "block", flexShrink: 0 }} />
+              <div style={{ fontSize: p(z(34)), fontWeight: 500, letterSpacing: "0.5em", marginRight: "-0.5em", textTransform: "uppercase", overflowWrap: "anywhere" }}>{heading}</div>
+            </div>
+            {code ? <div ref={(node) => placements.bind.qr(node)} data-menu-region="qr" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: p(24), flexShrink: 0 }}>
+              <div style={{ width: 64, height: 1, background: RULE, margin: `${p(20)} 0 ${p(16)}`, flexShrink: 0 }} />
+              {/* The custom line belongs to the QR ("scan here"): no QR, no line. */}
+              {custom?.headline ? (
+                <div style={{ fontSize: p(z(34)), fontWeight: 700, lineHeight: 1.12, letterSpacing: "0.03em", textTransform: "uppercase", textAlign: "center", overflowWrap: "anywhere", maxWidth: 300 }}>
+                  {custom.headline}
+                </div>
+              ) : null}
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: p(18), flexShrink: 0 }}>
                 {code.picture ? (
                   // The host's own picture: no white frame, fitted into the square a code would take.
@@ -275,13 +289,13 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
                   </div>
                 ) : null}
               </div>
-            ) : null}
+            </div> : null}
 
           </div>
 
           <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", padding: "28px 48px" }}>
             {/* Only the drink list changes during rotation; the surrounding information stays put. */}
-            <div ref={grid} key={page?.key ?? "full"} aria-label="Drinks and prices" className={page ? "pnc-page-in" : undefined} style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`, columnGap: 44, padding: "3px 0", alignContent: "center", alignItems: "start", overflow: "hidden" }}>
+            <div ref={(node) => { grid.current = node; placements.bind.drinks(node); }} data-menu-region="drinks" key={page?.key ?? "full"} aria-label="Drinks and prices" className={page ? "pnc-page-in" : undefined} style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`, columnGap: 44, padding: "3px 0", alignContent: "center", alignItems: "start", overflow: "hidden" }}>
               {columns.map((column, index) => (
                 <div key={index} style={{
                   display: "flex", flexDirection: "column", gap: d(24), minWidth: 0,
@@ -294,11 +308,11 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
             {showService ? (
               <div ref={service} aria-label="Bartender and service note" style={{
                 height: bartender && note ? 128 : bartender ? 112 : 92, flexShrink: 0, marginTop: 24, paddingTop: 16,
-                borderTop: `1px solid ${RULE}`, display: "grid", gridTemplateColumns: bartender && note ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)",
+                borderTop: `1px solid ${manual ? "transparent" : RULE}`, display: "grid", gridTemplateColumns: bartender && note ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)",
                 alignItems: "center", gap: 40, minWidth: 0,
               }}>
                 {bartender ? (
-                  <div style={{ minWidth: 0 }}>
+                  <div ref={(node) => placements.bind.bartender(node)} data-menu-region="bartender" style={{ minWidth: 0, width: "fit-content", maxWidth: "100%", justifySelf: "start" }}>
                     <div style={{ fontSize: f(z(19)), fontWeight: 600, letterSpacing: "0.18em", color: MUTED, textTransform: "uppercase", lineHeight: 1.2, marginBottom: f(10), overflowWrap: "anywhere" }}>{bartenderLabel}</div>
                     <div style={{
                       fontFamily: SCRIPT_FONT_FAMILY[tonight!.font], fontWeight: 400,
@@ -308,7 +322,8 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
                   </div>
                 ) : null}
                 {note ? (
-                  <div style={{
+                  <div ref={(node) => placements.bind.note(node)} data-menu-region="note" style={{
+                    width: "fit-content", maxWidth: "100%", justifySelf: bartender ? "end" : "start",
                     color: custom?.noteColor, fontSize: f(z(note.length <= 40 ? 32 : 28)), fontWeight: 600,
                     lineHeight: 1.25, textAlign: bartender ? "right" : "left", overflowWrap: "anywhere", minWidth: 0,
                   }}>{note}</div>
@@ -430,7 +445,7 @@ function JoinedLine({ names, price, size }: { names: string[]; price: string; si
  * across it; speed changes preserve their position. Reduced motion shows
  * one complete, fitted line instead of a moving repeat.
  */
-function Marquee({ text, color, speed, family, fontSize }: { text: string; color: string; speed: number; family: string; fontSize: number }) {
+function Marquee({ text, color, speed, family, fontSize, regionRef }: { text: string; color: string; speed: number; family: string; fontSize: number; regionRef?: (node: SVGSVGElement | null) => void }) {
   const id = useId();
   const probe = useRef<SVGTextElement>(null);
   const runners = useRef<(SVGTextPathElement | null)[]>([]);
@@ -495,7 +510,7 @@ function Marquee({ text, color, speed, family, fontSize }: { text: string; color
   ));
 
   return (
-    <svg aria-label={text} role="img" width={WIDTH} height={BAND} viewBox={`0 0 ${WIDTH} ${BAND}`} style={{ display: "block", width: "100%", height: BAND, flexShrink: 0, overflow: "hidden", borderBottom: `1px solid ${RULE}`, pointerEvents: "none" }}>
+    <svg ref={regionRef} data-menu-region="marquee" aria-label={text} role="img" width={WIDTH} height={BAND} viewBox={`0 0 ${WIDTH} ${BAND}`} style={{ display: "block", width: "100%", height: BAND, flexShrink: 0, overflow: "hidden", borderBottom: `1px solid ${RULE}`, pointerEvents: "none" }}>
       <path id={id} d={path} fill="none" />
       <text ref={probe} style={{ ...type, visibility: "hidden" }}>{words}{SEPARATOR}</text>
       {size.copies ? (
