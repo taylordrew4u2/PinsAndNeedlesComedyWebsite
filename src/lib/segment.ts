@@ -104,7 +104,13 @@ export type Performer = {
  * there). Names are kept as nameKey()s. A card the host deletes stays
  * deleted: its name is here, so it is not added again that night.
  */
-export type ListedRecord = { date: string; names: string[] };
+export type ListedRecord = { date: string; names: string[]; links?: ListedLink[] };
+/**
+ * A person from the website who came in as a card that night: their website
+ * id (`ref`), the card they came in as, and the name (a nameKey()) the
+ * website last had for them. Renamed on the website, their card follows.
+ */
+export type ListedLink = { ref: string; card: string; key: string };
 /** How many names a night's record keeps: far more than any bill. */
 export const LISTED_NAMES_MAX = 100;
 
@@ -170,12 +176,22 @@ function isoOrNull(value: unknown): string | null {
   return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null;
 }
 
+/** A listed key or website id as stored: short plain text. */
+function listedText(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 120 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
 function parseListed(raw: unknown): ListedRecord | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const { date, names } = raw as Record<string, unknown>;
+  const { date, names, links } = raw as Record<string, unknown>;
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(names)) return undefined;
-  const kept = names.filter((name): name is string => typeof name === "string" && name.length > 0 && name.length <= 120);
-  return { date, names: kept.slice(-LISTED_NAMES_MAX) };
+  const kept = names.filter(listedText).slice(-LISTED_NAMES_MAX);
+  const linked = (Array.isArray(links) ? links : []).flatMap((entry): ListedLink[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const { ref, card, key } = entry as Record<string, unknown>;
+    return listedText(ref) && typeof card === "string" && PERFORMER_ID.test(card) && listedText(key) ? [{ ref, card, key }] : [];
+  }).slice(-LISTED_NAMES_MAX);
+  return linked.length ? { date, names: kept, links: linked } : { date, names: kept };
 }
 
 function parseSlots(raw: unknown, count: number): (LiveSelection | null)[] {
@@ -325,6 +341,19 @@ export function rearrange(lineup: Lineup, next: PerformerInput[], now: number): 
     return { ...performer, slots };
   });
   return { ...lineup, performers };
+}
+
+/**
+ * The host's new lineup with the cards it never had put back, at the end. A lineup is made from what the
+ * host's screen showed; a card added since (tonight's performers in from the website, a card made on
+ * another device) was not left out on purpose, so it stays. `seen` is the cards the screen showed; null
+ * takes the lineup as it is.
+ */
+export function keepUnseen(lineup: Lineup, next: PerformerInput[], seen: ReadonlySet<string> | null): PerformerInput[] {
+  if (!seen) return next;
+  const given = new Set(next.map((entry) => entry.id));
+  const unseen = lineup.performers.filter((performer) => !seen.has(performer.id) && !given.has(performer.id));
+  return [...next, ...unseen.map(({ id, name, slots }) => ({ id, name, slots }))];
 }
 
 /** Start one card's set on its timing as it is now; anything else running stops. */

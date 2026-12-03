@@ -486,14 +486,23 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   /**
    * Tonight's performers as the website lists them, added as cards (see listed-performers): once the
    * Control Center has loaded, then every few minutes while no set runs, in case the bill changes.
-   * Nothing shows unless someone was added; a failed check waits for the next one.
+   * Nothing shows unless someone was added or renamed; a failed check waits for the next one. Gives
+   * back what the host is told ("" for nothing), which `announce` false leaves for the caller to say.
    */
-  const addListedPerformers = () => change(API, { listedPerformers: true }, (data) => {
-    const added = Array.isArray(data.added) ? data.added.filter((name): name is string => typeof name === "string") : [];
-    if (!added.length) return;
-    takeLineup(data);
-    setNotice(listedNotice(added));
-  }, "Could not read tonight's lineup from the website.", { background: true });
+  const addListedPerformers = async (announce = true): Promise<string> => {
+    let news = "";
+    await change(API, { listedPerformers: true }, (data) => {
+      const added = Array.isArray(data.added) ? data.added.filter((name): name is string => typeof name === "string") : [];
+      const renamed = Array.isArray(data.renamed)
+        ? data.renamed.filter((pair): pair is [string, string] => Array.isArray(pair) && pair.length === 2 && pair.every((name) => typeof name === "string"))
+        : [];
+      if (!added.length && !renamed.length) return;
+      takeLineup(data);
+      news = listedNotice(added, renamed);
+      if (announce) setNotice(news);
+    }, "Could not read tonight's lineup from the website.", { background: true });
+    return news;
+  };
   const listedCheck = useRef(addListedPerformers);
   useEffect(() => { listedCheck.current = addListedPerformers; });
   const stageBusy = useRef(running);
@@ -515,7 +524,9 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   const saveLineup = async (input: LineupInput, optimistic: Lineup, options?: { quiet?: boolean }) => {
     setState((current) => current ? { ...current, lineup: optimistic } : current);
     for (const entry of input) for (const id of entry.slots) if (id) forget(id);
-    const ok = await change(API, { lineup: input }, takeLineup, "Could not save the lineup.", options);
+    // The cards this lineup was made from: one added since (from the website, or on another device) stays where it is.
+    const seen = state ? { seen: state.lineup.performers.map((performer) => performer.id) } : {};
+    const ok = await change(API, { lineup: input, ...seen }, takeLineup, "Could not save the lineup.", options);
     // Saved or not, the waiting list catches up with what moved in or out of the cards.
     await refresh();
     return ok;
@@ -679,9 +690,10 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       setFresh(new Set());
       setNotice("Fresh show. Questions archived and hidden, lineup cleared, screen clear. The menus weren't touched.");
     }
-    // Cleared before tonight's show: its performers from the website come straight back in.
-    await addListedPerformers();
     await refresh();
+    // Cleared before tonight's show: its performers from the website come straight back in, said after the rest.
+    const back = await addListedPerformers(false);
+    if (back) setNotice((current) => (current ? `${current} ${back}` : back));
   };
 
   if (authLost) return (
