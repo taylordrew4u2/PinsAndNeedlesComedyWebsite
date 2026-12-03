@@ -4,7 +4,7 @@ import { isFromPastShow, lastPastShowDate, parsePreload, pickRandom, submissionW
 import { canRunShow } from "@/lib/auth";
 import { addSubmission, getSubmission, listPile, markShown, putBack } from "@/lib/submissions";
 import { clearLiveSelection, readLineup, readLiveSelection, readMenu, startExplainer, writeLineup, writeLiveSelection, writeMenu } from "@/lib/live-store";
-import { DEFAULT_TIMING, MAX_PERFORMERS, QUESTIONS_MAX, clearFinished, freshLineup, parseCardTiming, parseTiming, rearrange, segmentScreen, segmentStatus, setCardTiming, setLineupTiming, slotCountFor, slottedIds, startPerformer, stopAll, type Lineup, type PerformerInput } from "@/lib/segment";
+import { DEFAULT_TIMING, MAX_PERFORMERS, QUESTIONS_MAX, clearFinished, freshLineup, keepUnseen, parseCardTiming, parseTiming, rearrange, segmentScreen, segmentStatus, setCardTiming, setLineupTiming, slotCountFor, slottedIds, startPerformer, stopAll, type Lineup, type PerformerInput } from "@/lib/segment";
 import { readDrinks, writeDrinks } from "@/lib/live-store";
 import { cleanColor, cleanMarquee, menuView, parseCustomMenuChange } from "@/lib/drink-menu";
 import { isMarqueeSpeed } from "@/lib/drink-menu";
@@ -19,11 +19,18 @@ import type { Show, Submission } from "@/lib/types";
 import { closeQuestions, closedByHost } from "@/lib/decisions";
 import { editSubmission } from "@/lib/submissions";
 import { copiesOnly, lineupAfterEdit, parseQuestionEdit, selectionAfterEdit } from "@/lib/questions";
+import { addListed, listedNames, showNight, showStart, showUnderway } from "@/lib/listed-performers";
+import { readPublicContent } from "@/lib/showrunner-public-content";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const headers = { "Cache-Control": "private, no-store" };
 const ID = /^[A-Za-z0-9-]+$/;
+/**
+ * The Control Center stops waiting for tonight's performers after 20 seconds and moves on to the host's next
+ * change. A check slower than this saves nothing, so it never lands on top of a change made after it.
+ */
+const LISTED_SAVE_WITHIN_MS = 10_000;
 
 /** Legacy mode parameters also use the live show. */
 function spaceFrom(request: Request): Space {
@@ -151,11 +158,27 @@ export async function POST(request: Request) {
     }
     try {
       // The show's side only: the lineup (keeping its timing), what is on screen and any message.
-      // The questions are archived by the pile's own route first. Nothing on the menu side is read or
-      // written here: drink list, custom menu, bartender, marquee, QR and screen settings all stay.
+      // The Control Center archives the questions through the pile's own route right after this. Nothing
+      // on the menu side is read or written here: drink list, custom menu, bartender, marquee, QR and
+      // screen settings all stay.
       // One after another: on the GitHub driver every write is a commit to the same branch, so writes sent
       // together race each other for it.
-      const next = freshLineup(await readLineup(space));
+      const now = Date.now();
+      const date = showNight(new Date(now));
+      // Cleared before tonight's show (last week's cards left over, a set tried out early): tonight's performers
+      // from the website come back in. Cleared once the show is on or over, they stay out. The start time is the
+      // one the public shows page lists; without it, only a set timed tonight says the show is on.
+      let start: Date | null = null;
+      if (space !== "rehearsal") {
+        try {
+          const content = await readPublicContent();
+          start = showStart(content.shows, content.weekly, date);
+        } catch (error) {
+          console.error("[run-show] fresh show could not read tonight's start time", error);
+        }
+      }
+      const lineup = await readLineup(space);
+      const next = freshLineup(lineup, showUnderway(lineup, start, date, now));
       await writeLineup(next, space);
       await clearLiveSelection(undefined, space);
       await clearMessage(space);
@@ -163,6 +186,33 @@ export async function POST(request: Request) {
     } catch (error) {
       console.error("[run-show] fresh show failed", error);
       return NextResponse.json({ error: "Could not clear the show. Try again." }, { status: 503, headers });
+    }
+  }
+  if ("listedPerformers" in body) {
+    if (body.listedPerformers !== true) {
+      return NextResponse.json({ error: "Invalid lineup request" }, { status: 400, headers });
+    }
+    try {
+      // Tonight's performers as the public shows page lists them, added as cards (see listed-performers).
+      if (space === "rehearsal") return NextResponse.json({ ...lineupView(await readLineup(space)), added: [], renamed: [] }, { headers });
+      const began = Date.now();
+      const date = showNight(new Date(began));
+      // The website first, which can be slow; the lineup after, so it is as fresh as it can be when the new cards go on it.
+      const content = await readPublicContent();
+      const listed = listedNames(content.shows, content.weekly, date);
+      const lineup = await readLineup(space);
+      const stamp = `${began.toString(36)}-${crypto.randomUUID().slice(0, 4)}`;
+      const result = addListed(lineup, listed, date, (n) => `web-${stamp}-${n}`);
+      if (result.changed) {
+        if (Date.now() - began > LISTED_SAVE_WITHIN_MS) {
+          return NextResponse.json({ error: "The website was slow to answer. The next check tries again." }, { status: 503, headers });
+        }
+        await writeLineup(result.lineup, space);
+      }
+      return NextResponse.json({ ...lineupView(result.lineup), added: result.added, renamed: result.renamed }, { headers });
+    } catch (error) {
+      console.error("[run-show] adding tonight's listed performers failed", error);
+      return NextResponse.json({ error: "Could not read tonight's lineup from the website." }, { status: 503, headers });
     }
   }
   if ("explainer" in body) {
@@ -285,7 +335,11 @@ export async function POST(request: Request) {
   }
   if ("lineup" in body) {
     const raw = body.lineup;
-    const valid = Array.isArray(raw) && raw.length <= MAX_PERFORMERS && raw.every((entry) => {
+    // The cards the host's screen had when this lineup was made. Absent from older pages: the lineup is then taken as it is.
+    const seen = "seen" in body ? body.seen : undefined;
+    const seenValid = seen === undefined || (Array.isArray(seen) && seen.length <= MAX_PERFORMERS * 2
+      && seen.every((id) => typeof id === "string" && ID.test(id) && id.length <= 40));
+    const valid = seenValid && Array.isArray(raw) && raw.length <= MAX_PERFORMERS && raw.every((entry) => {
       if (!entry || typeof entry !== "object") return false;
       const item = entry as Record<string, unknown>;
       return typeof item.id === "string" && ID.test(item.id) && item.id.length <= 40
@@ -313,7 +367,7 @@ export async function POST(request: Request) {
           return submission ? selectionFor(submission) : null;
         })),
       })));
-      const next = rearrange(lineup, input, Date.now());
+      const next = rearrange(lineup, keepUnseen(lineup, input, Array.isArray(seen) ? new Set(seen as string[]) : null), Date.now());
       await writeLineup(next, space);
       return NextResponse.json(lineupView(next), { headers });
     } catch (error) {
