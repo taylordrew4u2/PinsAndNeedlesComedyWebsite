@@ -1,0 +1,126 @@
+.canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-width: 0;
+  overflow: hidden;
+  background: #000;
+  border-radius: 8px;
+  outline: 1px solid #ffffff30;
+  user-select: none;
+}
+
+.menu {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.board {
+  position: absolute;
+  pointer-events: none;
+}
+
+.region {
+  position: absolute;
+  pointer-events: none;
+}
+
+.move {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 1px dashed #ffffff60;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.move:hover,
+.move:focus-visible {
+  border-color: #7dd3fc;
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+.move:active { cursor: grabbing; }
+
+.selected {
+  border: 2px solid #7dd3fc;
+  background: #7dd3fc09;
+}
+
+.label {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  max-width: calc(100% - 8px);
+  padding: 2px 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #082f49;
+  color: #e0f2fe;
+  font: 600 11px / 1.4 system-ui, sans-serif;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.handle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #082f49;
+  border-radius: 4px;
+  background: #7dd3fc;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 2;
+}
+
+.handle:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
+.nw { top: 0; left: 0; transform: translate(-35%, -35%); cursor: nwse-resize; }
+.ne { top: 0; right: 0; transform: translate(35%, -35%); cursor: nesw-resize; }
+.sw { bottom: 0; left: 0; transform: translate(-35%, 35%); cursor: nesw-resize; }
+.se { bottom: 0; right: 0; transform: translate(35%, 35%); cursor: nwse-resize; }
+
+.dialog {
+  width: calc(100vw - 32px);
+  max-width: 1800px;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px;
+  overflow: auto;
+  border: 1px solid #7dd3fc70;
+  border-radius: 12px;
+  background: #141414;
+  color: white;
+}
+
+.dialog::backdrop { background: #000c; }
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+@media (min-width: 900px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) 250px; }
+}
+
+@media (max-width: 600px) {
+  .dialog {
+    width: 100vw;
+    max-height: 100dvh;
+    margin: 0;
+    padding: 12px;
+    border-radius: 0;
+  }
+}

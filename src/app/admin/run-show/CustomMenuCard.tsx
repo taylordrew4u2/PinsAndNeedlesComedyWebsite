@@ -16,10 +16,12 @@ import { savePhase, type SavePhase } from "@/lib/save-state";
 import { adminQrPreviewSrc, cleanAssetUrl, cleanQrLink, qrChoiceProblem, withHttps, type QrKind } from "@/lib/screen-qr";
 import QrChooser, { type QrChoice } from "./QrChooser";
 import { SaveBadge, SaveButton, useSaveTracker } from "./SaveBadge";
+import type { MenuLayout } from "@/lib/menu-layout";
 
 type Props = {
   /** What is saved now ("" for each default). */
   saved: CustomMenuSettings;
+  layout?: MenuLayout | null;
   /** How the marquee runs (on or off, speed, colour): set in the marquee card, for both menus. For the preview. */
   marqueeStyle: MarqueeStyle;
   /** The host's drink list, for the preview; null for the printed menu. */
@@ -84,7 +86,7 @@ function useSettled<T>(value: T, ms: number): T {
  * page by page, before anything is saved, and Save sends only what changed.
  * Folded until opened, and its typing stays put while it is folded.
  */
-export default function CustomMenuCard({ saved, marqueeStyle, drinks, samePriceLine, live, busy, save, editBartender, onPhase }: Props) {
+export default function CustomMenuCard({ saved, layout, marqueeStyle, drinks, samePriceLine, live, busy, save, editBartender, onPhase }: Props) {
   // Only what the host has touched; everything else shows the saved value.
   const [draft, setDraft] = useState<Partial<CustomMenuSettings>>({});
   // A picture on its way up: Save waits for its address.
@@ -346,6 +348,7 @@ export default function CustomMenuCard({ saved, marqueeStyle, drinks, samePriceL
           <p className="text-xs font-semibold uppercase tracking-widest text-neutral-400">Preview</p>
           <div className="relative mt-2 aspect-video w-full overflow-hidden rounded-md border border-white/15" role="img" aria-label="Preview of the custom menu, as the live screen will draw it">
             <DrinkMenu
+              layout={layout}
               contained
               marquee={marquee || null}
               marqueeSpeed={marqueeSpeedOf(marqueeStyle.speed)}

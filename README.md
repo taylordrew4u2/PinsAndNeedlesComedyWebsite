@@ -113,6 +113,15 @@ change any other screen's live setting. The live screen URL stays
 `https://pinsandneedlescomedy.com/bad-decisions/live`. Rehearsal controls have been
 removed; existing practice data is left untouched and separate from live data.
 
+**Arrange the menu.** Open **Arrange menu** in the Control Center, then **Open
+large editor**. Drag the venue/title, QR, drink list, bartender, service note or
+marquee; pull a corner to resize it in proportion. Choose a block from the list
+to reach overlapping items. Arrow keys move it (Shift takes larger steps), and
+the Size buttons also resize it. Show night and Daytime preview the actual TV
+menu. **Save layout** applies the arrangement to both menus; **Discard changes**
+restores the saved layout. **Reset layout** previews the automatic arrangement,
+which takes effect after saving. Hidden blocks keep their saved positions.
+
 **Show simulator.** `npm run build && npm run simulate` plays a whole show
 night on a stand-in copy of the site: the production build on a fake GitHub
 content store, with a guest's phone, the host's phone, the control center on a
@@ -141,7 +150,9 @@ QR leads: `qrKind` "" for the question form, "link" for the host's `qrTo`,
 (which drink menu is up, the marquee, and the daytime custom menu: its own
 `qrKind`/`qrTo`/`qrImage`/`qrSize` with no QR by default, its heading, its
 rotation `rotateOn`/`rotateFull`/`rotateSection`, its own marquee
-`customMarquee`, and `samePriceLine` for both menus) and `drinks.json` (the
+`customMarquee`, and `samePriceLine` for both menus), `menu-layout.json` (saved
+positions and proportional sizes on the 1920×1080 board; null for automatic
+placement), and `drinks.json` (the
 host's drink list; an old sold-out mark in it is ignored). Only stored fields
 are read; a missing one is its default. A host's own QR link is drawn only from
 an address the poll signs with `ADMIN_SECRET`, so without that secret (local dev
