@@ -7,12 +7,13 @@ import type { MenuPage } from "@/lib/menu-rotation";
 import { boardQr, type BoardQr } from "@/lib/screen-qr";
 import { PRINTED_WORDS } from "@/lib/screen-settings";
 import { MENU_FONT_FAMILY, SCRIPT_FONT_FAMILY } from "./menu-font-faces";
+import styles from "./DrinkMenu.module.css";
 
 /** Designed at TV size and scaled as one piece, so every screen matches. */
 const WIDTH = 1920;
 const HEIGHT = 1080;
 /** Keep the whole menu, including its marquee, clear of the screen edges. */
-const SCREEN_PADDING = 48;
+const SCREEN_PADDING = 24;
 const BOARD_BG = "#000";
 const MUTED = "#BDBDBD";
 const RULE = "#6E6E6E";
@@ -20,16 +21,14 @@ const RULE = "#6E6E6E";
 const LEADER = `max(2px, 0.06em) dotted ${RULE}`;
 const FONT = "var(--font-poster), 'Barlow Condensed', 'Arial Narrow', sans-serif";
 
-/** With a marquee, the menu shrinks to leave this much black band around it for the text. */
+/** One upright announcement band above the menu, independent of its content. */
 const BAND = 64;
-/** The menu's frame sits inside the board's 28px padding; with a marquee it scales to clear the band. */
-const FRAME_SCALE = (HEIGHT - 2 * BAND) / (HEIGHT - 2 * 28);
 /** The brand red, for the marquee's separators. */
 const ACCENT = "#FF2E4D";
 const SEPARATOR = "\u2003\u2726\u2003";
 /**
- * A list longer than the printed one sets the drinks' type (and the custom
- * menu's bartender and note under them) smaller until it fits, in these steps,
+ * A list longer than the printed one sets the drinks' type smaller until
+ * it fits. The service footer and QR panel fit independently, in these steps,
  * but never below this share of its size: past that it is too small to read
  * across a bar, and the Control Center says it is too long.
  */
@@ -43,7 +42,7 @@ const FIT_STEP = 0.02;
 const FIT_CEILING = 1.2;
 /**
  * Finds the text that should keep its lines as the drinks grow: drink names,
- * section headings and the bartender's name. A line of several drinks at one
+ * section headings. A line of several drinks at one
  * price counts too: its names are marked together, so the line wrapping onto
  * a second line stops the growth like a long name would.
  */
@@ -67,13 +66,13 @@ const IMAGE_RETRY_MS = 60_000;
  * screens' QR (`qr`: the Bad Decisions code, the host's link or their
  * picture, at its side in board pixels) in the left panel when there is one,
  * `words` around it (the printed wording when left out), and `marquee` text
- * running around the edge when there is one.
+ * running upright across the top when there is one.
  *
  * `custom` makes it the custom (daytime) menu: the same board, its text in
  * the host's colour and font, its own heading and its own QR (never the show
  * screens', and none unless the host picked one), with their line above it
- * and words under it only when there is one, and, in the space under the
- * first two columns, tonight's bartender in a glowing script and their note,
+ * and words under it only when there is one. Tonight's bartender and the
+ * service note have a fixed footer, with their own fitting, on every page,
  * each in a colour of its own. Nothing on it says Pins & Needles or Bad
  * Decisions unless the host wrote it. `contained` fills the nearest
  * positioned box instead of the whole window, for a preview.
@@ -83,14 +82,13 @@ const IMAGE_RETRY_MS = 60_000;
  * those names are kept whole, wrapping only between them. A longer list sets
  * the drinks smaller until it fits; one with room to spare sets them bigger,
  * up to FIT_CEILING. `onFit` hears the size (1 is as designed), whether the
- * drinks fit even at the smallest, and whether the left panel does. The
+ * drinks and service footer fit even at the smallest, and whether the left panel does. The
  * marquee crawls at `marqueeSpeed` (board pixels per second) in
  * `marqueeColor`, the text colour when empty.
  *
  * `page` is one page of the custom menu's turning (see menu-rotation.ts):
  * left out or the full page, the whole board; a section page shows just its
- * sections in big type, fading in, with the bartender and note moved to the
- * left panel so they never leave the screen. A QR or picture that won't load
+ * sections in big type. The venue, QR and service footer stay in place. A QR or picture that won't load
  * is left off, with its wording, rather than drawn broken.
  */
 export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, bartender: standardBartender, contained, drinks = DRINK_MENU, marqueeSpeed = DEFAULT_MARQUEE_SPEED, marqueeColor, page, onFit }: {
@@ -110,6 +108,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
   const frame = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const service = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   // A section page shows just its sections, one column of them, in big type.
   const sectionPage = Boolean(page?.sections.length);
@@ -120,9 +119,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
     ? (custom.bartender.trim() ? { name: custom.bartender.trim(), font: custom.bartenderFont, color: custom.bartenderColor, label: custom.bartenderLabel ?? MENU_WORDING.bartenderLabel.fallback } : null)
     : standardBartender ?? null;
   const bartender = tonight?.name ?? "";
-  // On the full board they sit under the first two columns, and the last column runs down beside them; on a section page they move to the left panel.
-  const below = !sectionPage && Boolean(note || bartender);
-  const aside = sectionPage && Boolean(note || bartender);
+  const showService = Boolean(note || bartender);
   const family = custom ? MENU_FONT_FAMILY[custom.font] : FONT;
   // Wider fonts set smaller, so every drink still fits its column; the standard menu is untouched.
   const k = custom ? menuFontScale(custom.font) : 1;
@@ -146,6 +143,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
   // The QR keeps its chosen size; the logo, wording and gaps make room around it.
   const p = (size: number) => `calc(${size}px * var(--panel-fit, 1))`;
   const bartenderLabel = tonight?.label ?? MENU_WORDING.bartenderLabel.fallback;
+  const f = (px: number) => `calc(${px}px * var(--service-fit, 1))`;
   const report = useRef(onFit);
   useEffect(() => { report.current = onFit; }, [onFit]);
   // Everything that changes how much room the drinks take; the fit is worked out again when it does.
@@ -189,7 +187,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
           apply(size);
         }
       } else {
-        // Room to spare: grow into it, but stop before anything spills or a name, a same-price line, a heading or the bartender breaks onto another line.
+        // Room to spare: grow into it, but stop before anything spills or a name, a same-price line, a heading breaks onto another line.
         const lines = keptLines(box);
         while (size < FIT_CEILING) {
           const next = Math.min(FIT_CEILING, Math.round((size + FIT_STEP) * 100) / 100);
@@ -207,7 +205,17 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
         panelSize = Math.max(FIT_FLOOR, Math.round((panelSize - FIT_STEP) * 100) / 100);
         apply(panelSize, qrPanel, "--panel-fit");
       }
-      const result = { size, fits: !overflows(box), panelFits: !overflows(qrPanel) };
+      // The bartender and service note never make the drinks smaller.
+      const footer = service.current;
+      if (footer) {
+        let serviceSize = 1;
+        apply(serviceSize, footer, "--service-fit");
+        while (serviceSize > FIT_FLOOR && overflows(footer)) {
+          serviceSize = Math.max(FIT_FLOOR, Math.round((serviceSize - FIT_STEP) * 100) / 100);
+          apply(serviceSize, footer, "--service-fit");
+        }
+      }
+      const result = { size, fits: !overflows(box) && (!footer || !overflows(footer)), panelFits: !overflows(qrPanel) };
       if (JSON.stringify(result) !== last) {
         last = JSON.stringify(result);
         report.current?.(result);
@@ -230,15 +238,14 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
         aria-label="Drink menu"
         style={{
           width: WIDTH, height: HEIGHT, flexShrink: 0, transform: `scale(${scale})`, transformOrigin: "center",
-          boxSizing: "border-box", padding: 28, background: BOARD_BG, color: custom?.color ?? "#fff", fontFamily: family, position: "relative",
+          boxSizing: "border-box", padding: 28, background: BOARD_BG, color: custom?.color ?? "#fff", fontFamily: family, lineHeight: 1.15, position: "relative", display: "flex", flexDirection: "column", gap: marquee ? 18 : 0,
         }}
       >
         {marquee ? <Marquee text={marquee} color={marqueeColor || (custom?.color ?? "#fff")} speed={marqueeSpeed} family={family} fontSize={z(28)} /> : null}
         <div style={{
-          width: "100%", height: "100%", boxSizing: "border-box", border: "1px solid #fff", outline: `1px solid ${RULE}`, outlineOffset: -9, display: "flex",
-          transform: marquee ? `scale(${FRAME_SCALE})` : undefined, transformOrigin: "center",
+          width: "100%", flex: 1, minHeight: 0, boxSizing: "border-box", border: `1px solid ${RULE}`, display: "flex",
         }}>
-          <div ref={panel} style={{ width: panelWidth, flexShrink: 0, boxSizing: "border-box", borderRight: "1px solid #fff", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p(24), padding: "80px 40px" }}>
+          <div ref={panel} style={{ width: panelWidth, flexShrink: 0, boxSizing: "border-box", borderRight: `1px solid ${RULE}`, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p(24), padding: "80px 40px" }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/brand/pixelated-records-logo.png" alt="Pixelated Records" width={310} height={158} style={{ width: p(310), maxWidth: "100%", height: "auto", display: "block", flexShrink: 0 }} />
             <div style={{ fontSize: p(z(34)), fontWeight: 500, letterSpacing: "0.5em", marginRight: "-0.5em", textTransform: "uppercase", overflowWrap: "anywhere" }}>{heading}</div>
@@ -269,67 +276,42 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
                 ) : null}
               </div>
             ) : null}
-            {aside ? (
-              // A section page: tonight's bartender and the note stay up here, under the heading and the QR, until the full board comes back.
-              <div className="pnc-page-in" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: p(14), textAlign: "center", width: "100%", minWidth: 0, flexShrink: 0, marginTop: p(code ? 4 : 16) }}>
-                {bartender ? (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", maxWidth: "100%" }}>
-                    <div style={{ fontSize: p(z(16)), fontWeight: 600, letterSpacing: "0.24em", marginRight: "-0.24em", color: MUTED, textTransform: "uppercase", lineHeight: 1.2, marginBottom: p(8), overflowWrap: "anywhere" }}>{bartenderLabel}</div>
-                    <div style={{
-                      fontFamily: SCRIPT_FONT_FAMILY[tonight!.font], fontWeight: 400,
-                      fontSize: p(Math.round((bartender.length <= 10 ? 60 : bartender.length <= 16 ? 50 : bartender.length <= 26 ? 40 : 32) * scriptFontScale(tonight!.font))),
-                      lineHeight: 1.2, color: tonight!.color, padding: "0 8px", overflowWrap: "anywhere", maxWidth: "100%",
-                      textShadow: `0 0 12px ${tonight!.color}aa, 0 0 30px ${tonight!.color}66`,
-                    }}>
-                      {bartender}
-                    </div>
-                  </div>
-                ) : null}
-                {note ? (
-                  <div style={{ color: custom?.noteColor, fontSize: p(z(note.length <= 40 ? 28 : 24)), fontWeight: 700, lineHeight: 1.15, letterSpacing: "0.03em", textTransform: "uppercase", overflowWrap: "anywhere", maxWidth: "100%" }}>
-                    {note}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+
           </div>
 
-          {/* A new page fades in (opacity only, so nothing moves while it is measured; still under reduced motion). */}
-          <div ref={grid} key={page?.key ?? "full"} className={page ? "pnc-page-in" : undefined} style={{ flexGrow: 1, display: "grid", gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`, columnGap: 56, padding: 80, alignContent: "center", alignItems: "start", overflow: "hidden" }}>
-            {columns.map((column, index) => (
-              // With a bartender or note, the last (longest) column runs down both rows and they sit under the others.
-              <div key={index} style={{
-                display: "flex", flexDirection: "column", gap: d(34), minWidth: 0,
-                ...(below ? { gridColumn: index + 1, gridRow: index === columns.length - 1 ? "1 / span 2" : 1 } : {}),
-                ...(sectionPage ? { width: "100%", maxWidth: PAGE_WIDTH, justifySelf: "center" } : {}),
+          <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", padding: "28px 48px" }}>
+            {/* Only the drink list changes during rotation; the surrounding information stays put. */}
+            <div ref={grid} key={page?.key ?? "full"} aria-label="Drinks and prices" className={page ? "pnc-page-in" : undefined} style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`, columnGap: 44, padding: "3px 0", alignContent: "center", alignItems: "start", overflow: "hidden" }}>
+              {columns.map((column, index) => (
+                <div key={index} style={{
+                  display: "flex", flexDirection: "column", gap: d(24), minWidth: 0,
+                  ...(sectionPage ? { width: "100%", maxWidth: PAGE_WIDTH, justifySelf: "center" } : {}),
+                }}>
+                  {column.map((section) => <Section key={section.id ?? section.title} section={section} d={d} />)}
+                </div>
+              ))}
+            </div>
+            {showService ? (
+              <div ref={service} aria-label="Bartender and service note" style={{
+                height: bartender && note ? 128 : bartender ? 112 : 92, flexShrink: 0, marginTop: 24, paddingTop: 16,
+                borderTop: `1px solid ${RULE}`, display: "grid", gridTemplateColumns: bartender && note ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)",
+                alignItems: "center", gap: 40, minWidth: 0,
               }}>
-                {column.map((section) => <Section key={section.id ?? section.title} section={section} d={d} />)}
-              </div>
-            ))}
-            {below ? (
-              <div style={{ gridColumn: `1 / span ${columns.length - 1}`, gridRow: 2, marginTop: fitted(bartender ? 32 : 40), display: "flex", flexDirection: "column", alignItems: "center", gap: fitted(16), textAlign: "center", minWidth: 0 }}>
                 {bartender ? (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", maxWidth: "100%" }}>
-                    <div style={{ fontSize: d(18), fontWeight: 600, letterSpacing: "0.32em", marginRight: "-0.32em", color: MUTED, textTransform: "uppercase", marginBottom: fitted(6), ...(bartenderLabel === MENU_WORDING.bartenderLabel.fallback ? {} : { overflowWrap: "anywhere" }) }}>{bartenderLabel}</div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: f(z(19)), fontWeight: 600, letterSpacing: "0.18em", color: MUTED, textTransform: "uppercase", lineHeight: 1.2, marginBottom: f(10), overflowWrap: "anywhere" }}>{bartenderLabel}</div>
                     <div style={{
                       fontFamily: SCRIPT_FONT_FAMILY[tonight!.font], fontWeight: 400,
-                      // Big for one name; smaller for two, so it stays on one line.
-                      fontSize: fitted(Math.round((bartender.length <= 10 ? 80 : bartender.length <= 16 ? 72 : bartender.length <= 26 ? 60 : 46) * scriptFontScale(tonight!.font))),
-                      lineHeight: 1.2, color: tonight!.color, padding: "0 16px", overflowWrap: "anywhere",
-                      textShadow: `0 0 14px ${tonight!.color}aa, 0 0 38px ${tonight!.color}66`,
-                    }}>
-                      <span data-keep-lines="">{bartender}</span>
-                    </div>
+                      fontSize: f(Math.round((bartender.length <= 16 ? 66 : bartender.length <= 26 ? 56 : 44) * scriptFontScale(tonight!.font))),
+                      lineHeight: 1.1, color: tonight!.color, overflowWrap: "anywhere", maxWidth: "100%",
+                    }}>{bartender}</div>
                   </div>
                 ) : null}
                 {note ? (
                   <div style={{
-                    color: custom?.noteColor, fontWeight: 700, lineHeight: 1.15, letterSpacing: "0.03em", textTransform: "uppercase", overflowWrap: "anywhere", maxWidth: "100%",
-                    // Sharing the space with the bartender, the note sets a size smaller.
-                    fontSize: d(bartender ? (note.length <= 32 ? 40 : note.length <= 70 ? 32 : 28) : (note.length <= 32 ? 48 : note.length <= 70 ? 40 : 34)),
-                  }}>
-                    {note}
-                  </div>
+                    color: custom?.noteColor, fontSize: f(z(note.length <= 40 ? 32 : 28)), fontWeight: 600,
+                    lineHeight: 1.25, textAlign: bartender ? "right" : "left", overflowWrap: "anywhere", minWidth: 0,
+                  }}>{note}</div>
                 ) : null}
               </div>
             ) : null}
@@ -345,13 +327,13 @@ function Section({ section, d }: { section: DrinkSection; d: (size: number) => s
   // Sections with one shared price list their drinks as names and details only.
   const shared = Boolean(section.price) || section.shared === true;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: d(13) }}>
-      <h2 style={{ margin: "0 0 4px", fontFamily: "inherit", fontSize: d(30), fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", borderBottom: "1px solid #fff", paddingBottom: 10, display: "flex", justifyContent: "space-between", gap: "0.5em" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: d(10) }}>
+      <h2 style={{ margin: `0 0 ${d(3)}`, fontFamily: "inherit", fontSize: d(30), fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", borderBottom: "1px solid #fff", paddingBottom: d(8), display: "flex", justifyContent: "space-between", gap: "0.5em" }}>
         <span><span data-keep-lines="">{section.title}</span></span>
         {section.price ? <span>{section.price}</span> : null}
       </h2>
       {section.drinks.map((drink) => (
-        <div key={drink.id ?? drink.name} style={{ display: "flex", flexDirection: "column", gap: shared ? 4 : 0 }}>
+        <div key={drink.id ?? drink.name} style={{ display: "flex", flexDirection: "column", gap: shared ? d(4) : 0 }}>
           {shared ? (
             <div style={{ fontSize: d(29), fontWeight: 600 }}><DrinkName drink={drink} /></div>
           ) : drink.names && drink.names.length > 1 && drink.price ? (
@@ -368,7 +350,7 @@ function Section({ section, d }: { section: DrinkSection; d: (size: number) => s
               ) : null}
             </div>
           )}
-          {drink.detail ? <div style={{ fontSize: d(22), fontWeight: 500, lineHeight: 1.3, color: MUTED, overflowWrap: "anywhere" }}>{drink.detail}</div> : null}
+          {drink.detail ? <div style={{ fontSize: d(20), fontWeight: 500, lineHeight: 1.25, color: MUTED, overflowWrap: "anywhere" }}>{drink.detail}</div> : null}
         </div>
       ))}
     </div>
@@ -444,39 +426,29 @@ function JoinedLine({ names, price, size }: { names: string[]; price: string; si
 }
 
 /**
- * The marquee: the text, repeated, crawling clockwise along a rounded track
- * in the black band around the menu. The copies are spaced to fill the track
- * exactly, and a second run follows the first one lap behind, so every glyph
- * is drawn once and the loop has no seam. Still under reduced motion. A new
- * `speed` (board pixels per second) carries on from where the text is, so
- * changing it mid-show never jumps the crawl back to the start.
+ * Upright announcements on one horizontal band. Natural-width copies repeat
+ * across it; speed changes preserve their position. Reduced motion shows
+ * one complete, fitted line instead of a moving repeat.
  */
 function Marquee({ text, color, speed, family, fontSize }: { text: string; color: string; speed: number; family: string; fontSize: number }) {
   const id = useId();
-  const track = useRef<SVGPathElement>(null);
   const probe = useRef<SVGTextElement>(null);
   const runners = useRef<(SVGTextPathElement | null)[]>([]);
   const [size, setSize] = useState({ track: 0, copies: 0 });
   const pace = useRef(speed);
   useEffect(() => { pace.current = speed; }, [speed]);
   const words = text.toUpperCase();
-  const inset = BAND / 2;
-  const radius = 44;
-  const right = WIDTH - inset;
-  const bottom = HEIGHT - inset;
-  const path = `M ${inset + radius} ${inset} H ${right - radius} A ${radius} ${radius} 0 0 1 ${right} ${inset + radius}`
-    + ` V ${bottom - radius} A ${radius} ${radius} 0 0 1 ${right - radius} ${bottom} H ${inset + radius}`
-    + ` A ${radius} ${radius} 0 0 1 ${inset} ${bottom - radius} V ${inset + radius} A ${radius} ${radius} 0 0 1 ${inset + radius} ${inset} Z`;
+  const path = `M 0 ${BAND / 2} H ${Math.max(WIDTH, size.track * 2)}`;
 
   // Measure once the font is in: how many copies fit the track at their natural width.
   useLayoutEffect(() => {
     let active = true;
     const measure = () => {
-      if (!active || !track.current || !probe.current) return;
-      const length = track.current.getTotalLength();
+      if (!active || !probe.current) return;
       const chunk = probe.current.getComputedTextLength();
       if (chunk <= 0) return;
-      const copies = Math.max(1, Math.round(length / chunk));
+      const copies = Math.ceil(WIDTH / chunk) + 1;
+      const length = chunk * copies;
       // Same measure, same object: a new one would restart the crawl from the top.
       setSize((current) => (current.track === length && current.copies === copies ? current : { track: length, copies }));
     };
@@ -489,7 +461,8 @@ function Marquee({ text, color, speed, family, fontSize }: { text: string; color
 
   useEffect(() => {
     const [lead, follow] = runners.current;
-    if (!lead || !follow || !size.copies || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!lead || !follow || !size.copies) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const step = size.track / size.copies;
     let frame = 0;
     // How far the text has crawled, added up a frame at a time at whatever the speed is then.
@@ -503,8 +476,15 @@ function Marquee({ text, color, speed, family, fontSize }: { text: string; color
       follow.setAttribute("startOffset", String(offset + size.track));
       frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    const updateMotion = () => {
+      cancelAnimationFrame(frame);
+      if (motion.matches) return;
+      last = performance.now();
+      frame = requestAnimationFrame(tick);
+    };
+    updateMotion();
+    motion.addEventListener("change", updateMotion);
+    return () => { cancelAnimationFrame(frame); motion.removeEventListener("change", updateMotion); };
   }, [size]);
 
   const type = { fontFamily: family, fontSize, fontWeight: 700, letterSpacing: "0.12em", whiteSpace: "pre" } as const;
@@ -515,11 +495,11 @@ function Marquee({ text, color, speed, family, fontSize }: { text: string; color
   ));
 
   return (
-    <svg aria-label={text} role="img" width={WIDTH} height={HEIGHT} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-      <path id={id} ref={track} d={path} fill="none" />
+    <svg aria-label={text} role="img" width={WIDTH} height={BAND} viewBox={`0 0 ${WIDTH} ${BAND}`} style={{ display: "block", width: "100%", height: BAND, flexShrink: 0, overflow: "hidden", borderBottom: `1px solid ${RULE}`, pointerEvents: "none" }}>
+      <path id={id} d={path} fill="none" />
       <text ref={probe} style={{ ...type, visibility: "hidden" }}>{words}{SEPARATOR}</text>
       {size.copies ? (
-        <text fill={color} dominantBaseline="central" style={type}>
+        <text className={styles.movingMarquee} fill={color} dominantBaseline="central" style={type}>
           {["lead", "follow"].map((key, index) => (
             <textPath
               key={key}
@@ -534,6 +514,10 @@ function Marquee({ text, color, speed, family, fontSize }: { text: string; color
           ))}
         </text>
       ) : null}
+      <text className={styles.stillMarquee} x={16} y={BAND / 2} fill={color} dominantBaseline="central" style={type}
+        {...(size.copies && size.track / size.copies > WIDTH - 32 ? { textLength: WIDTH - 32, lengthAdjust: "spacingAndGlyphs" as const } : {})}>
+        {words}
+      </text>
     </svg>
   );
 }
@@ -577,7 +561,7 @@ export function useBrokenImage(src: string | null): boolean {
 
 /**
  * How many lines each piece of marked text (drink names, same-price lines,
- * section headings, the bartender) takes, in page order: growing the drinks
+ * section headings) takes, in page order: growing the drinks
  * must not add one to any of them.
  */
 function keptLines(grid: HTMLElement): number[] {
