@@ -19,6 +19,8 @@ import type { Show, Submission } from "@/lib/types";
 import { closeQuestions, closedByHost } from "@/lib/decisions";
 import { editSubmission } from "@/lib/submissions";
 import { copiesOnly, lineupAfterEdit, parseQuestionEdit, selectionAfterEdit } from "@/lib/questions";
+import { addListed, listedNames, showNight, showStart } from "@/lib/listed-performers";
+import { readPublicContent } from "@/lib/showrunner-public-content";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -151,11 +153,23 @@ export async function POST(request: Request) {
     }
     try {
       // The show's side only: the lineup (keeping its timing), what is on screen and any message.
-      // The questions are archived by the pile's own route first. Nothing on the menu side is read or
-      // written here: drink list, custom menu, bartender, marquee, QR and screen settings all stay.
+      // The Control Center archives the questions through the pile's own route right after this. Nothing
+      // on the menu side is read or written here: drink list, custom menu, bartender, marquee, QR and
+      // screen settings all stay.
       // One after another: on the GitHub driver every write is a commit to the same branch, so writes sent
       // together race each other for it.
-      const next = freshLineup(await readLineup(space));
+      const now = Date.now();
+      // Cleared before tonight's show starts (last week's cards left over): tonight's performers from the
+      // website come back in. Cleared once it has started, the night is over and they stay out.
+      let keepListed = true;
+      try {
+        const content = await getContentStrict();
+        const start = showStart(content.shows, content.weekly, showNight(new Date(now)));
+        keepListed = !(start && now < start.getTime());
+      } catch (error) {
+        console.error("[run-show] fresh show could not read tonight's start time", error);
+      }
+      const next = freshLineup(await readLineup(space), keepListed);
       await writeLineup(next, space);
       await clearLiveSelection(undefined, space);
       await clearMessage(space);
@@ -163,6 +177,25 @@ export async function POST(request: Request) {
     } catch (error) {
       console.error("[run-show] fresh show failed", error);
       return NextResponse.json({ error: "Could not clear the show. Try again." }, { status: 503, headers });
+    }
+  }
+  if ("listedPerformers" in body) {
+    if (body.listedPerformers !== true) {
+      return NextResponse.json({ error: "Invalid lineup request" }, { status: 400, headers });
+    }
+    try {
+      // Tonight's performers as the public shows page lists them, added as cards (see listed-performers).
+      const lineup = await readLineup(space);
+      if (space === "rehearsal") return NextResponse.json({ ...lineupView(lineup), added: [] }, { headers });
+      const date = showNight(new Date());
+      const content = await readPublicContent();
+      const stamp = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 4)}`;
+      const result = addListed(lineup, listedNames(content.shows, content.weekly, date), date, (n) => `web-${stamp}-${n}`);
+      if (result.changed) await writeLineup(result.lineup, space);
+      return NextResponse.json({ ...lineupView(result.lineup), added: result.added }, { headers });
+    } catch (error) {
+      console.error("[run-show] adding tonight's listed performers failed", error);
+      return NextResponse.json({ error: "Could not read tonight's lineup from the website." }, { status: 503, headers });
     }
   }
   if ("explainer" in body) {

@@ -17,6 +17,7 @@ import { NAME_MAX, PRELOAD_MAX } from "@/lib/decisions";
 import { clockText, durationWords, parseLineup, slottedIds, timingOf, type Lineup, type SegmentStatus } from "@/lib/segment";
 import LineupPanel, { applyDrop, clockFor, firstEmptySlot, type Drag, type LineupInput } from "./LineupPanel";
 import { useWakeLock } from "@/lib/use-wake-lock";
+import { listedNotice } from "@/lib/listed-performers";
 import { fetchWithin, gaveUp } from "@/lib/fetch-within";
 import { isNewerBuild } from "@/lib/build";
 import LiveMirror from "./LiveMirror";
@@ -73,6 +74,10 @@ const API = "/api/admin/run-show";
 const PILE_API = "/api/admin/decisions";
 /** How often the pile is checked. New questions show up within this. */
 const POLL_MS = 4_000;
+/** How often tonight's lineup on the website is checked for performers to add. */
+const LISTED_EVERY_MS = 5 * 60_000;
+/** A change the page makes by itself gives up sooner than one the host pressed. */
+const BACKGROUND_TIMEOUT_MS = 20_000;
 /** Forwarded texts are collected on the way past, but not on every poll. */
 const INGEST_EVERY_MS = 30_000;
 const PING_KEY = "pnc-control-center-ping";
@@ -245,24 +250,34 @@ export default function ControlCenter({ build = "", producer = false }: { build?
    * One change at a time, and the poll waits until every one has landed. A
    * press made while another is out waits its turn rather than being dropped.
    * A `quiet` change (a performer's name, saved as its box loses focus) leaves
-   * the buttons live, so the click that took the focus away still lands.
+   * the buttons live, so the click that took the focus away still lands. A
+   * `background` change (one the page makes by itself) is quiet too, leaves
+   * the host's notice and error alone, gives up sooner, and fails silently:
+   * the next one tries again.
    */
-  const change = (endpoint: string, body: object, done: (data: Change & Record<string, unknown>) => void, failed = "Could not update the screen.", { quiet = false } = {}): Promise<boolean> => {
+  const change = (endpoint: string, body: object, done: (data: Change & Record<string, unknown>) => void, failed = "Could not update the screen.", { quiet = false, background = false } = {}): Promise<boolean> => {
+    const loudOne = !quiet && !background;
     pending.current += 1;
     revision.current += 1;
-    if (!quiet) {
+    if (loudOne) {
       loud.current += 1;
       setBusy(true);
     }
-    setError("");
-    setNotice("");
+    if (!background) {
+      setError("");
+      setNotice("");
+    }
+    const fail = (message: string) => {
+      if (background) console.warn("[control center]", message);
+      else setError(message);
+    };
     const send = async () => {
       try {
         // A change that never answers must not hold every button: give up, and the next poll shows what landed.
         const sent = await fetchWithin(endpoint, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-        }, CHANGE_TIMEOUT_MS).catch((failure: unknown) => {
-          setError(gaveUp(failure) ? NO_ANSWER : OFFLINE);
+        }, background ? BACKGROUND_TIMEOUT_MS : CHANGE_TIMEOUT_MS).catch((failure: unknown) => {
+          fail(gaveUp(failure) ? NO_ANSWER : OFFLINE);
           return null;
         });
         if (!sent) return false;
@@ -270,18 +285,18 @@ export default function ControlCenter({ build = "", producer = false }: { build?
         if (response.status === 401) { setAuthLost(true); return false; }
         // The server always answers in JSON. Anything else is the platform's own page (a gateway timeout, a crash):
         // the press may still have gone through, so the host checks before pressing again.
-        if (!text.trimStart().startsWith("{")) { setError(response.status >= 500 ? NO_ANSWER : failed); return false; }
+        if (!text.trimStart().startsWith("{")) { fail(response.status >= 500 ? NO_ANSWER : failed); return false; }
         const data = JSON.parse(text);
         if (!response.ok || data.ok === false) throw new Error(data.error || failed);
         done(data);
         return true;
       } catch (failure) {
-        setError(gaveUp(failure) ? NO_ANSWER : plainError(failure, failed));
+        fail(gaveUp(failure) ? NO_ANSWER : plainError(failure, failed));
         return false;
       } finally {
         revision.current += 1;
         pending.current -= 1;
-        if (!quiet) loud.current -= 1;
+        if (loudOne) loud.current -= 1;
         if (!loud.current) setBusy(false);
       }
     };
@@ -469,6 +484,31 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   };
 
   /**
+   * Tonight's performers as the website lists them, added as cards (see listed-performers): once the
+   * Control Center has loaded, then every few minutes while no set runs, in case the bill changes.
+   * Nothing shows unless someone was added; a failed check waits for the next one.
+   */
+  const addListedPerformers = () => change(API, { listedPerformers: true }, (data) => {
+    const added = Array.isArray(data.added) ? data.added.filter((name): name is string => typeof name === "string") : [];
+    if (!added.length) return;
+    takeLineup(data);
+    setNotice(listedNotice(added));
+  }, "Could not read tonight's lineup from the website.", { background: true });
+  const listedCheck = useRef(addListedPerformers);
+  useEffect(() => { listedCheck.current = addListedPerformers; });
+  const stageBusy = useRef(running);
+  useEffect(() => { stageBusy.current = running; }, [running]);
+  const loaded = state !== null;
+  useEffect(() => {
+    if (!loaded) return;
+    void listedCheck.current();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible" && !stageBusy.current && pending.current === 0) void listedCheck.current();
+    }, LISTED_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [loaded]);
+
+  /**
    * Save the lineup. It shows at once; the server's answer (and the next poll) settle it. `quiet` (a name
    * typed into a card) leaves the buttons live. True once the server has it.
    */
@@ -639,6 +679,8 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       setFresh(new Set());
       setNotice("Fresh show. Questions archived and hidden, lineup cleared, screen clear. The menus weren't touched.");
     }
+    // Cleared before tonight's show: its performers from the website come straight back in.
+    await addListedPerformers();
     await refresh();
   };
 

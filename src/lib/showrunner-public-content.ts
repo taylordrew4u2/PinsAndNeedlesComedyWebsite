@@ -83,14 +83,15 @@ async function readFeed(url: string, token: string): Promise<WebsiteLineupFeed |
 }
 
 /**
- * Public read overlay only; admin reads and saves continue to use the raw store.
- * React's cache shares one fresh result between metadata and page rendering in
- * a request, without retaining a lineup snapshot for later visitors.
+ * Public read overlay only; admin saves continue to use the raw store.
  *
  * Server configuration: SHOWRUNNER_LINEUP_FEED_TOKEN, optional exact
  * SHOWRUNNER_LINEUP_FEED_URL, and SHOWRUNNER_SHOW_LINKS JSON [{id,date,series?}].
+ *
+ * Uncached: what the public pages show, read fresh. The Control Center reads
+ * it to add tonight's listed performers; pages use getPublicContent.
  */
-export const getPublicContent = cache(async (): Promise<Content> => {
+export async function readPublicContent(): Promise<Content> {
   const content = await getContent();
   const rawToken = process.env.SHOWRUNNER_LINEUP_FEED_TOKEN;
   const rawUrl = process.env.SHOWRUNNER_LINEUP_FEED_URL;
@@ -123,4 +124,11 @@ export const getPublicContent = cache(async (): Promise<Content> => {
   // A failed request clears managed bills through unavailable entries. It must
   // never revive performer names from an earlier manually saved snapshot.
   return mergeWebsiteLineups(content, current, links);
-});
+}
+
+/**
+ * The same, for pages. React's cache shares one fresh result between metadata
+ * and page rendering in a request, without retaining a lineup snapshot for
+ * later visitors.
+ */
+export const getPublicContent = cache(readPublicContent);

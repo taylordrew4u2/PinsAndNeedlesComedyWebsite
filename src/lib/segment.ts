@@ -98,10 +98,22 @@ export type Performer = {
   ranWith: SetTiming | null;
 };
 
+/**
+ * Which show night the website's lineup was last brought in for, and every
+ * name on it already dealt with that night (added as a card, or already
+ * there). Names are kept as nameKey()s. A card the host deletes stays
+ * deleted: its name is here, so it is not added again that night.
+ */
+export type ListedRecord = { date: string; names: string[] };
+/** How many names a night's record keeps: far more than any bill. */
+export const LISTED_NAMES_MAX = 100;
+
 export type Lineup = {
   /** The timing every card follows unless it has its own. */
   timing: SetTiming;
   performers: Performer[];
+  /** The website's lineup, brought in for one night; absent until it first is. */
+  listed?: ListedRecord;
 };
 
 export type SegmentStatus = {
@@ -158,6 +170,14 @@ function isoOrNull(value: unknown): string | null {
   return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null;
 }
 
+function parseListed(raw: unknown): ListedRecord | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { date, names } = raw as Record<string, unknown>;
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(names)) return undefined;
+  const kept = names.filter((name): name is string => typeof name === "string" && name.length > 0 && name.length <= 120);
+  return { date, names: kept.slice(-LISTED_NAMES_MAX) };
+}
+
 function parseSlots(raw: unknown, count: number): (LiveSelection | null)[] {
   const slots = emptySlots(count);
   if (Array.isArray(raw)) for (let i = 0; i < count; i += 1) slots[i] = parseSelection(raw[i]);
@@ -170,8 +190,9 @@ function parseSlots(raw: unknown, count: number): (LiveSelection | null)[] {
  */
 export function parseLineup(raw: unknown): Lineup {
   if (!raw || typeof raw !== "object") return { timing: DEFAULT_TIMING, performers: [] };
-  const value = raw as { performers?: unknown; slots?: unknown; startedAt?: unknown; timing?: unknown };
+  const value = raw as { performers?: unknown; slots?: unknown; startedAt?: unknown; timing?: unknown; listed?: unknown };
   const timing = parseTiming(value.timing) ?? DEFAULT_TIMING;
+  const listed = parseListed(value.listed);
   // The first version kept one unnamed set: it becomes one card.
   if (!Array.isArray(value.performers)) {
     const slots = parseSlots(value.slots, timing.questions);
@@ -201,7 +222,7 @@ export function parseLineup(raw: unknown): Lineup {
       ranWith,
     });
   }
-  return { timing, performers };
+  return listed ? { timing, performers, listed } : { timing, performers };
 }
 
 /** Where a card's set is now, on the timing it started with. */
@@ -336,6 +357,7 @@ export function stopAll(lineup: Lineup, now: number): Lineup {
  */
 export function setLineupTiming(lineup: Lineup, timing: SetTiming, now: number): Lineup {
   return {
+    ...lineup,
     timing,
     performers: lineup.performers.map((performer) => {
       if (performer.timing || performerStatus(performer, now).running) return performer;
@@ -370,15 +392,22 @@ export function parseCardTiming(raw: unknown): { performerId: string; timing: Se
   return timing ? { performerId: value.performerId, timing } : null;
 }
 
-/** Every card whose set has run, gone; the set on stage and cards still to go stay. */
 /**
  * A lineup for a new show: no performers, no sets, the same timing. The timing
  * is how the show is run, not who was on it, so it carries over.
+ *
+ * `keepListed` keeps the record of tonight's website lineup, so a show
+ * cleared once it has started does not fill straight back up with the
+ * performers who just went on. Cleared before the show (last week's cards
+ * left over), it goes, and tonight's performers are added again.
  */
-export function freshLineup(lineup: Lineup): Lineup {
-  return { timing: lineup.timing, performers: [] };
+export function freshLineup(lineup: Lineup, keepListed = true): Lineup {
+  return keepListed && lineup.listed
+    ? { timing: lineup.timing, performers: [], listed: lineup.listed }
+    : { timing: lineup.timing, performers: [] };
 }
 
+/** Every card whose set has run, gone; the set on stage and cards still to go stay. */
 export function clearFinished(lineup: Lineup, now: number): Lineup {
   return { ...lineup, performers: lineup.performers.filter((performer) => !performer.startedAt || performerStatus(performer, now).running) };
 }

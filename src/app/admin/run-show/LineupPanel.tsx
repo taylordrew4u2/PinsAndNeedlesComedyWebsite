@@ -241,7 +241,7 @@ export default function LineupPanel({ lineup, clock: time, waiting, busy, draggi
           <p className="text-sm text-neutral-400">
             {time.running
               ? <>Running · <span className="font-semibold tabular-nums text-white">{clock(time.left)}</span> left{nextChange(time)}</>
-              : `${timingSentence(lineup.timing)}${someOwnTiming ? " Some cards have their own timing." : ""} Drag questions in any time.`}
+              : `${timingSentence(lineup.timing)}${someOwnTiming ? " Some cards have their own timing." : ""} Drag questions in any time. Tonight's performers from the website's lineup are added here automatically.`}
           </p>
         </div>
         {time.running ? <button type="button" onClick={() => void stop()} disabled={busy} className="min-h-11 rounded-md border border-white/30 px-4 py-2 text-sm disabled:opacity-50 sm:min-h-0">Stop</button> : null}
