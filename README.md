@@ -128,6 +128,14 @@ the large menu previews the change before **Save bartender** applies it to
 both menus. Clicking the live preview while no menu is showing enlarges the
 current live screen.
 
+**Showtime countdown.** Open **Showtime countdown** beside the bartender controls,
+or inside the enlarged menu preview. Turn on **Show countdown on menus**, choose
+the show date and time in New York / Eastern time, and **Save countdown**. Both
+menus count toward that same instant, including while menu sections rotate.
+The countdown is another block you can drag and resize. At zero it holds
+**00:00:00** and says **It’s showtime**. Turn it off to hide it while keeping the
+showtime for later; it starts switched off.
+
 **Show simulator.** `npm run build && npm run simulate` plays a whole show
 night on a stand-in copy of the site: the production build on a fake GitHub
 content store, with a guest's phone, the host's phone, the control center on a
@@ -158,7 +166,8 @@ QR leads: `qrKind` "" for the question form, "link" for the host's `qrTo`,
 rotation `rotateOn`/`rotateFull`/`rotateSection`, its own marquee
 `customMarquee`, and `samePriceLine` for both menus), `menu-layout.json` (saved
 positions and proportional sizes on the 1920×1080 board; null for automatic
-placement), and `drinks.json` (the
+placement), `menu-countdown.json` (whether the menu countdown is on and its
+absolute showtime), and `drinks.json` (the
 host's drink list; an old sold-out mark in it is ignored). Only stored fields
 are read; a missing one is its default. A host's own QR link is drawn only from
 an address the poll signs with `ADMIN_SECRET`, so without that secret (local dev

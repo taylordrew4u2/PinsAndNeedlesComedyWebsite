@@ -8,6 +8,7 @@ import { parseDrinkList, type DrinkList } from "./drink-list";
 import { parseSelection, type LiveSelection } from "./live-selection";
 import { parseMenuState, type MenuState } from "./drink-menu";
 import { readMenuLayout as parseMenuLayout, validateMenuLayout, type MenuLayout } from "./menu-layout";
+import { DEFAULT_MENU_COUNTDOWN, readMenuCountdown as parseMenuCountdown, validateMenuCountdown, type MenuCountdown } from "./menu-countdown";
 import { parseExplainer } from "./explainer";
 import { parseLineup, type Lineup } from "./segment";
 import { storagePrefix, type Space } from "./space";
@@ -153,6 +154,22 @@ export async function writeMenuLayout(layout: MenuLayout | null, space: Space = 
   if ("error" in parsed) throw new Error(parsed.error);
   await writeRecord(menuLayoutKeyOf(space), parsed.layout, parsed.layout ? "Update the drink menu layout" : "Reset the drink menu layout");
   return parsed.layout;
+}
+
+/** Showtime lives separately from the menu's content, visibility and placement. */
+function menuCountdownKeyOf(space: Space): string {
+  return `${storagePrefix(space)}live-show/menu-countdown.json`;
+}
+
+export async function readMenuCountdown(space: Space = "live"): Promise<MenuCountdown> {
+  return parseMenuCountdown(await readRecord(menuCountdownKeyOf(space), { value: DEFAULT_MENU_COUNTDOWN, message: "Start the menu showtime countdown record" }));
+}
+
+export async function writeMenuCountdown(countdown: MenuCountdown, space: Space = "live"): Promise<MenuCountdown> {
+  const parsed = validateMenuCountdown(countdown);
+  if ("error" in parsed) throw new Error(parsed.error);
+  await writeRecord(menuCountdownKeyOf(space), parsed.countdown, "Update the menu showtime countdown");
+  return parsed.countdown;
 }
 
 /** live-show/explainer.json: when the host last started the "Intro" explainer. */

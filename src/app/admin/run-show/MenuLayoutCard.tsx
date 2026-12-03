@@ -5,6 +5,8 @@ import DrinkMenu from "@/components/DrinkMenu";
 import { DEFAULT_MARQUEE, customLookOf, customSettingsOf, marqueeSpeedOf, readBartenderLook, type CustomMenuSettings, type MenuStyle, type MenuView } from "@/lib/drink-menu";
 import type { MenuPage } from "@/lib/menu-rotation";
 import BartenderField, { type BartenderChange } from "./BartenderField";
+import MenuCountdownCard from "./MenuCountdownCard";
+import type { MenuCountdown } from "@/lib/menu-countdown";
 import { boardDrinks, type DrinkList } from "@/lib/drink-list";
 import { MENU_HEIGHT, MENU_REGIONS, MENU_REGION_LABELS, MENU_SCREEN_PADDING, MENU_WIDTH, moveMenuBox, renderedMenuBox, resizeMenuBox, type MenuBox, type MenuLayout, type MenuRegion } from "@/lib/menu-layout";
 import { adminQrPreviewSrc, boardQr } from "@/lib/screen-qr";
@@ -24,6 +26,8 @@ export type MenuLayoutHandle = { open: (mode?: MenuStyle, preview?: MenuEditorPr
 type Props = {
   editorRef?: Ref<MenuLayoutHandle>;
   saveBartender: (change: BartenderChange) => Promise<boolean>;
+  countdown: MenuCountdown;
+  saveCountdown: (countdown: MenuCountdown) => Promise<boolean>;
   saved: MenuLayout | null;
   view: MenuView;
   screen: ScreenSettings;
@@ -45,6 +49,7 @@ const hiddenReason: Record<MenuRegion, string> = {
   bartender: "Add a name in Bartender.",
   note: "Add a service note in Daytime menu.",
   marquee: "Enable the marquee and add its text.",
+  countdown: "Enable Showtime countdown and set a show date and time.",
 };
 
 /** Compare partial layouts in board order, regardless of the order they were edited. */
@@ -53,7 +58,7 @@ function layoutKey(layout: MenuLayout | null | undefined): string {
 }
 
 /** The host edits the exact TV component; only its outlines and handles belong to the editor. */
-export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, busy, save, saveBartender, editorRef, onPhase }: Props) {
+export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, busy, save, saveBartender, countdown, saveCountdown, editorRef, onPhase }: Props) {
   // Undefined follows the server; null is an explicit, unsaved reset to automatic placement.
   const [draft, setDraft] = useState<MenuLayout | null | undefined>(undefined);
   const [previewMode, setPreviewMode] = useState<MenuStyle | null>(null);
@@ -61,6 +66,8 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
   const [snapshot, setSnapshot] = useState<MenuEditorPreview | null>(null);
   const [bartenderDraft, setBartenderDraft] = useState<BartenderChange>({});
   const [bartenderPhase, setBartenderPhase] = useState<SavePhase>("saved");
+  const [countdownDraft, setCountdownDraft] = useState<MenuCountdown | null>(null);
+  const [countdownPhase, setCountdownPhase] = useState<SavePhase>("saved");
   const [selected, setSelected] = useState<MenuRegion | null>(null);
   const [natural, setNatural] = useState<MenuLayout>({});
   const [open, setOpen] = useState(false);
@@ -79,7 +86,7 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
   const selectedBox = selected && natural[selected] ? renderedMenuBox(natural[selected]!, value?.[selected]) : undefined;
   const selectedNatural = selected ? natural[selected] : undefined;
   const layoutPhase = savePhase(dirty, memo);
-  const phase = (["failed", "saving", "unsaved"] as const).find((entry) => entry === layoutPhase || entry === bartenderPhase) ?? "saved";
+  const phase = (["failed", "saving", "unsaved"] as const).find((entry) => entry === layoutPhase || entry === bartenderPhase || entry === countdownPhase) ?? "saved";
   const report = useRef(onPhase);
   useEffect(() => { report.current = onPhase; });
   useEffect(() => { report.current?.(phase); }, [phase]);
@@ -94,6 +101,9 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
 
   const previewBartender = useCallback((change: BartenderChange) => {
     setBartenderDraft((current) => JSON.stringify(current) === JSON.stringify(change) ? current : change);
+  }, []);
+  const previewCountdown = useCallback((value: MenuCountdown) => {
+    setCountdownDraft((current) => current?.on === value.on && current?.startsAt === value.startsAt ? current : value);
   }, []);
   const savePreviewBartender = async (change: BartenderChange) => {
     if (!await saveBartender(change)) return false;
@@ -168,6 +178,7 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
     <DrinkMenu
       contained
       layout={value}
+      countdown={countdownDraft ?? countdown}
       onLayoutMeasure={interactive ? measure : undefined}
       qr={pageLive ? boardQr(previewQr(screen), "menu") : null}
       words={standardMenuWords(screen)}
@@ -214,6 +225,15 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
             onPreview={previewBartender}
             onPhase={setBartenderPhase}
           />
+          <MenuCountdownCard
+            idPrefix="menu-layout-countdown"
+            saved={countdown}
+            live={view.menu}
+            busy={busy}
+            save={saveCountdown}
+            onPreview={previewCountdown}
+            onPhase={setCountdownPhase}
+          />
           <fieldset>
             <legend className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-400">Choose a block</legend>
             <div className="grid grid-cols-2 gap-1.5">
@@ -237,7 +257,7 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
               <button type="button" onClick={() => setSelected(null)} className="ml-3 min-h-11 text-xs text-neutral-300 underline">Clear selection</button>
             </div>
           ) : <p className="text-xs text-neutral-400">Choose a visible block above or in the preview. The list also lets you reach overlapping blocks.</p>}
-          {MENU_REGIONS.some((region) => !natural[region]) ? <p className="text-xs text-neutral-500">Hidden blocks stay off. Enable a QR in Show QR or Daytime menu, add a Bartender, or add a note or marquee in its card.</p> : null}
+          {MENU_REGIONS.some((region) => !natural[region]) ? <p className="text-xs text-neutral-500">Hidden blocks stay off. Enable a QR in Show QR or Daytime menu, add a Bartender, or add a note or marquee in its card, or enable Showtime countdown here.</p> : null}
         </div>
       </div>
       <div className="sticky bottom-0 z-20 flex flex-wrap items-center gap-2 border-t border-white/10 bg-neutral-900/95 py-3 backdrop-blur">
@@ -252,7 +272,7 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
   return (
     <>
       <details id="menu-layout-card" className="mt-4 rounded-lg border border-sky-300/40 p-4" onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary className="-my-3 cursor-pointer py-3 text-sm sm:my-0 sm:py-0">↔ Arrange the menu<SaveBadge dirty={dirty || bartenderPhase === "unsaved" || bartenderPhase === "failed"} memo={memo} fresh={fresh} /></summary>
+        <summary className="-my-3 cursor-pointer py-3 text-sm sm:my-0 sm:py-0">↔ Arrange the menu<SaveBadge dirty={dirty || bartenderPhase === "unsaved" || bartenderPhase === "failed" || countdownPhase === "unsaved" || countdownPhase === "failed"} memo={memo} fresh={fresh} /></summary>
         <div className="mt-3">
           <p className="mb-3 text-sm text-neutral-400">Click the preview to open the large editor. Drag and resize the menu there, or change the bartender’s name and color.</p>
           {open ? <div className={styles.canvas}>

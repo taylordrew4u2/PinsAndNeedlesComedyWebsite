@@ -10,6 +10,8 @@ import { MENU_FONT_FAMILY, SCRIPT_FONT_FAMILY } from "./menu-font-faces";
 import styles from "./DrinkMenu.module.css";
 import { MENU_WIDTH, MENU_HEIGHT, MENU_SCREEN_PADDING, type MenuLayout } from "@/lib/menu-layout";
 import { useMenuPlacements } from "./useMenuPlacements";
+import type { MenuCountdown } from "@/lib/menu-countdown";
+import MenuShowtime from "./MenuShowtime";
 
 /** Designed at TV size and scaled as one piece, so every screen matches. */
 const WIDTH = MENU_WIDTH;
@@ -93,11 +95,13 @@ const IMAGE_RETRY_MS = 60_000;
  * sections in big type. The venue, QR and service footer stay in place. A QR or picture that won't load
  * is left off, with its wording, rather than drawn broken.
  */
-export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, bartender: standardBartender, contained, drinks = DRINK_MENU, marqueeSpeed = DEFAULT_MARQUEE_SPEED, marqueeColor, page, onFit, layout: menuLayout, onLayoutMeasure }: {
+export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, bartender: standardBartender, contained, drinks = DRINK_MENU, marqueeSpeed = DEFAULT_MARQUEE_SPEED, marqueeColor, page, onFit, layout: menuLayout, onLayoutMeasure, countdown }: {
   qr?: BoardQr | null;
   /** Saved positions and sizes; null follows the automatic arrangement. */
   layout?: MenuLayout | null;
   onLayoutMeasure?: (regions: MenuLayout) => void;
+  /** Optional countdown to an explicit showtime, shared by both menus. */
+  countdown?: MenuCountdown | null;
   /** Tonight's bartender on the standard menu; the custom menu takes its own from `custom`. */
   bartender?: BartenderLook | null;
   words?: BoardWords;
@@ -141,6 +145,8 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
   const code = broken ? null : chosen;
   // A left panel wide enough for the QR: its usual 380, or the QR, its white edge and the panel's padding.
   const panelWidth = code ? Math.max(380, code.side + 28 + 80) : 380;
+  const countdownOn = Boolean(countdown?.on && countdown.startsAt && Number.isFinite(Date.parse(countdown.startsAt)));
+  const countdownWidth = Math.min(420, panelWidth - 80);
   // The words beside it: the custom menu's own, or the show-night menu's (the printed wording unless the host changed it).
   const heading = custom ? custom.heading : words.heading;
   const caption = custom ? custom.qrCaption : words.caption;
@@ -153,7 +159,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
   const report = useRef(onFit);
   useEffect(() => { report.current = onFit; }, [onFit]);
   // Everything that changes how much room the drinks take; the fit is worked out again when it does.
-  const layoutKey = JSON.stringify([page?.key, columns, family, k, note, bartender, tonight?.font, bartenderLabel, panelWidth, code?.src, code?.side, custom?.headline, heading, caption, title, link]);
+  const layoutKey = JSON.stringify([page?.key, columns, family, k, note, bartender, tonight?.font, bartenderLabel, panelWidth, code?.src, code?.side, custom?.headline, heading, caption, title, link, countdownOn]);
   const placements = useMenuPlacements(board, menuLayout, onLayoutMeasure, layoutKey, scale);
   const manual = Boolean(menuLayout && Object.keys(menuLayout).length);
 
@@ -258,7 +264,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
         <div style={{
           width: "100%", flex: 1, minHeight: 0, boxSizing: "border-box", border: `1px solid ${manual ? "transparent" : RULE}`, display: "flex",
         }}>
-          <div ref={panel} style={{ width: panelWidth, flexShrink: 0, boxSizing: "border-box", borderRight: `1px solid ${manual ? "transparent" : RULE}`, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p(24), padding: "80px 40px" }}>
+          <div ref={panel} style={{ width: panelWidth, flexShrink: 0, boxSizing: "border-box", borderRight: `1px solid ${manual ? "transparent" : RULE}`, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: p(24), padding: `80px 40px ${countdownOn ? 220 : 80}px` }}>
             <div ref={(node) => placements.bind.brand(node)} data-menu-region="brand" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: p(24), width: "fit-content", maxWidth: "100%", flexShrink: 0 }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/brand/pixelated-records-logo.png" alt="Pixelated Records" width={310} height={158} style={{ width: p(310), maxWidth: "100%", height: "auto", display: "block", flexShrink: 0 }} />
@@ -333,6 +339,11 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
             ) : null}
           </div>
         </div>
+        {countdownOn ? (
+          <div ref={(node) => placements.bind.countdown(node)} data-menu-region="countdown" style={{ position: "absolute", left: 28 + (panelWidth - countdownWidth) / 2, bottom: 48, width: countdownWidth, height: 114, display: "flex", alignItems: "center", borderTop: `1px solid ${RULE}`, paddingTop: 12, boxSizing: "border-box" }}>
+            <MenuShowtime startsAt={countdown!.startsAt} width={countdownWidth} />
+          </div>
+        ) : null}
       </div>
     </div>
   );

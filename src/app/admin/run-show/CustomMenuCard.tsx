@@ -17,12 +17,14 @@ import { adminQrPreviewSrc, cleanAssetUrl, cleanQrLink, qrChoiceProblem, withHtt
 import QrChooser, { type QrChoice } from "./QrChooser";
 import { SaveBadge, SaveButton, useSaveTracker } from "./SaveBadge";
 import type { MenuLayout } from "@/lib/menu-layout";
+import type { MenuCountdown } from "@/lib/menu-countdown";
 import type { MenuEditorPreview } from "./MenuLayoutCard";
 
 type Props = {
   /** What is saved now ("" for each default). */
   saved: CustomMenuSettings;
   layout?: MenuLayout | null;
+  countdown?: MenuCountdown | null;
   /** How the marquee runs (on or off, speed, colour): set in the marquee card, for both menus. For the preview. */
   marqueeStyle: MarqueeStyle;
   /** The host's drink list, for the preview; null for the printed menu. */
@@ -89,7 +91,7 @@ function useSettled<T>(value: T, ms: number): T {
  * page by page, before anything is saved, and Save sends only what changed.
  * Folded until opened, and its typing stays put while it is folded.
  */
-export default function CustomMenuCard({ saved, layout, marqueeStyle, drinks, samePriceLine, live, busy, save, editBartender, onEnlarge, onPhase }: Props) {
+export default function CustomMenuCard({ saved, layout, countdown, marqueeStyle, drinks, samePriceLine, live, busy, save, editBartender, onEnlarge, onPhase }: Props) {
   // Only what the host has touched; everything else shows the saved value.
   const [draft, setDraft] = useState<Partial<CustomMenuSettings>>({});
   // A picture on its way up: Save waits for its address.
@@ -352,6 +354,7 @@ export default function CustomMenuCard({ saved, layout, marqueeStyle, drinks, sa
           <div className="relative mt-2 aspect-video w-full overflow-hidden rounded-md border border-white/15" role="group" aria-label="Preview of the custom menu, as the live screen will draw it">
             <DrinkMenu
               layout={layout}
+              countdown={countdown}
               contained
               marquee={marquee || null}
               marqueeSpeed={marqueeSpeedOf(marqueeStyle.speed)}
