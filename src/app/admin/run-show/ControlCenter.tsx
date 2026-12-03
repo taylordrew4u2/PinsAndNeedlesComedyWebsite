@@ -11,6 +11,8 @@ import DrinkListCard from "./DrinkListCard";
 import MarqueeCard from "./MarqueeCard";
 import MenuLayoutCard, { type MenuLayoutHandle } from "./MenuLayoutCard";
 import { readMenuLayout, type MenuLayout } from "@/lib/menu-layout";
+import { DEFAULT_MENU_COUNTDOWN, readMenuCountdown, type MenuCountdown } from "@/lib/menu-countdown";
+import MenuCountdownCard from "./MenuCountdownCard";
 import { boardDrinks, parseDrinkList, type DrinkList } from "@/lib/drink-list";
 import { menuPages } from "@/lib/menu-rotation";
 import type { SavePhase } from "@/lib/save-state";
@@ -68,6 +70,8 @@ type State = {
   drinks: DrinkList | null;
   /** Shared positions for both drink menus; missing on an older server. */
   menuLayout?: MenuLayout | null;
+  /** The optional showtime clock shared by both menus. */
+  menuCountdown?: MenuCountdown;
 } & MenuView;
 /** The one open editor: which question, and where it was opened (the waiting list, the shown list, or the "On screen" box). */
 type Editing = { at: "pile" | "shown" | "screen"; id: string };
@@ -118,6 +122,7 @@ const JUMPS: readonly { id: string; label: string; focus?: string }[] = [
   { id: "show-qr-card", label: "🔳 Show QR" },
   { id: "custom-menu-card", label: "🌞 Daytime menu" },
   { id: "menu-layout-card", label: "↔ Arrange menu" },
+  { id: "menu-countdown-card", label: "⏱ Showtime countdown" },
   { id: "drink-list-card", label: "🍸 Drink list" },
   { id: "marquee-card", label: "🎞️ Marquee" },
 ];
@@ -128,7 +133,7 @@ const JUMPS: readonly { id: string; label: string; focus?: string }[] = [
  * cards read them as given, and one missing would take the page down mid-show.
  */
 function withDefaults(data: State): State {
-  return { ...data, ...readMenuView(data, NO_MENU_VIEW), drinks: parseDrinkList(data.drinks), menuLayout: readMenuLayout(data.menuLayout) };
+  return { ...data, ...readMenuView(data, NO_MENU_VIEW), drinks: parseDrinkList(data.drinks), menuLayout: readMenuLayout(data.menuLayout), menuCountdown: readMenuCountdown(data.menuCountdown) };
 }
 
 /**
@@ -398,6 +403,12 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       setState((current) => current ? { ...current, menuLayout: readMenuLayout(data.menuLayout) } : current);
       setNotice(state?.menu ? "Menu layout saved. The live screen has it now." : "Menu layout saved for both drink menus.");
     }, "Could not save the menu layout.");
+
+  const saveMenuCountdown = (menuCountdown: MenuCountdown) =>
+    change(API, { menuCountdown }, (data) => {
+      setState((current) => current ? { ...current, menuCountdown: readMenuCountdown(data.menuCountdown) } : current);
+      setNotice(menuCountdown.on ? (state?.menu ? "Showtime countdown saved. The live menu has it now." : "Showtime countdown saved for both menus.") : "Showtime countdown switched off.");
+    }, "Could not save the showtime countdown.");
 
   /** Tonight's bartender (and the words over the name): the custom menu's settings, with their own notice. */
   const saveBartender = (bartender: BartenderChange) =>
@@ -899,6 +910,13 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 onPhase={phaseOf("bartender-field")}
               />
             ) : null}
+            {state ? <MenuCountdownCard
+              saved={state.menuCountdown ?? DEFAULT_MENU_COUNTDOWN}
+              live={state.menu}
+              busy={busy}
+              save={saveMenuCountdown}
+              onPhase={phaseOf("menu-countdown-card")}
+            /> : null}
             <nav aria-label="Jump to a card" className="mt-4 flex flex-wrap gap-2">
               {JUMPS.map(({ id, label, focus }) => {
                 const phase = phases[id];
@@ -921,6 +939,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
               <DrinkListCard
                 saved={state.drinks}
                 layout={state.menuLayout ?? null}
+                countdown={state.menuCountdown ?? DEFAULT_MENU_COUNTDOWN}
                 live={state.menu}
                 qr={state.pageLive ? boardQr(previewQr(screenSettings), "menu") : null}
                 words={standardMenuWords(screenSettings)}
@@ -1135,6 +1154,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
               <CustomMenuCard
                 saved={customSettingsOf(state)}
                 layout={state.menuLayout ?? null}
+                countdown={state.menuCountdown ?? DEFAULT_MENU_COUNTDOWN}
                 marqueeStyle={{ on: state.marqueeOn, speed: state.marqueeSpeed, color: state.marqueeColor }}
                 drinks={state.drinks}
                 samePriceLine={state.menuSamePriceLine}
@@ -1158,6 +1178,8 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 busy={busy}
                 save={saveMenuLayout}
                 saveBartender={saveBartender}
+                countdown={state.menuCountdown ?? DEFAULT_MENU_COUNTDOWN}
+                saveCountdown={saveMenuCountdown}
                 onPhase={phaseOf("menu-layout-card")}
               />
             ) : null}

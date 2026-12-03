@@ -11,6 +11,7 @@ import { DRINK_MENU, readBartenderLook, readCustomLook, type BartenderLook, type
 import { parseLiveBoard, type LiveBoard } from "@/lib/drink-list";
 import { menuPages } from "@/lib/menu-rotation";
 import { readMenuLayout, type MenuLayout } from "@/lib/menu-layout";
+import { readMenuCountdown, type MenuCountdown } from "@/lib/menu-countdown";
 import { FORM_QR, boardQr, readShownQr, type ShownQr } from "@/lib/screen-qr";
 import BadDecisionIntro, { INTRO_MS } from "@/components/BadDecisionIntro";
 import { customStingCache, loadCustomSting, pickQuestionSound, playCustomSting } from "@/lib/custom-sting";
@@ -65,6 +66,7 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
   // Tonight's bartender for the standard menu (the custom menu carries its own).
   const [menuBartender, setMenuBartender] = useState<BartenderLook | null>(null);
   const [menuLayout, setMenuLayout] = useState<MenuLayout | null>(null);
+  const [menuCountdown, setMenuCountdown] = useState<MenuCountdown | null>(null);
   // The show screens' QR: the question form until a poll says the host picked their own link or picture.
   const [screenQr, setScreenQr] = useState<ShownQr>(FORM_QR);
   // The host's drinks and the marquee's speed and colour; the printed menu at the usual pace until the first poll says otherwise.
@@ -358,6 +360,9 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         setMenuBartender((current) => current && tonight && JSON.stringify(current) === JSON.stringify(tonight) ? current : tonight);
         const layout = nextMenu ? readMenuLayout(data?.menuLayout) : null;
         setMenuLayout((current) => JSON.stringify(current) === JSON.stringify(layout) ? current : layout);
+        const nextCountdown = nextMenu ? readMenuCountdown(data?.menuCountdown) : null;
+        const showtime = nextCountdown?.on ? nextCountdown : null;
+        setMenuCountdown((current) => JSON.stringify(current) === JSON.stringify(showtime) ? current : showtime);
         setMenu(nextMenu);
         setMarquee(typeof data?.marquee === "string" && data.marquee ? data.marquee : null);
         const nextBoard = parseLiveBoard(data);
@@ -585,6 +590,7 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
           custom={menuCustom}
           bartender={menuBartender}
           layout={menuLayout}
+          countdown={menuCountdown}
           drinks={board.drinks ?? undefined}
           marqueeSpeed={board.marqueeSpeed}
           marqueeColor={board.marqueeColor}

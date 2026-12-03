@@ -18,7 +18,7 @@ function inside(current: MenuBox) {
 test("the TV and editor share one board and a label for every editable region", () => {
   assert.equal(MENU_WIDTH / MENU_HEIGHT, 16 / 9);
   assert.equal(MENU_SCREEN_PADDING, 24);
-  assert.deepEqual(MENU_REGIONS, ["brand", "qr", "drinks", "bartender", "note", "marquee"]);
+  assert.deepEqual(MENU_REGIONS, ["brand", "qr", "drinks", "bartender", "note", "marquee", "countdown"]);
   assert.deepEqual(Object.keys(MENU_REGION_LABELS), [...MENU_REGIONS]);
 });
 

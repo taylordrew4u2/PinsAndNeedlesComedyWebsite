@@ -3,7 +3,7 @@ export const MENU_WIDTH = 1920;
 export const MENU_HEIGHT = 1080;
 export const MENU_SCREEN_PADDING = 24;
 
-export const MENU_REGIONS = ["brand", "qr", "drinks", "bartender", "note", "marquee"] as const;
+export const MENU_REGIONS = ["brand", "qr", "drinks", "bartender", "note", "marquee", "countdown"] as const;
 export type MenuRegion = typeof MENU_REGIONS[number];
 export type MenuBox = { x: number; y: number; width: number; height: number };
 /** Missing regions keep their automatic positions. Null resets the whole board. */
@@ -17,6 +17,7 @@ export const MENU_REGION_LABELS: Record<MenuRegion, string> = {
   bartender: "Bartender",
   note: "Service note",
   marquee: "Marquee",
+  countdown: "Showtime countdown",
 };
 
 const MIN_WIDTH = 80;

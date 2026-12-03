@@ -24,7 +24,6 @@ export function useMenuPlacements(
       if (!style) continue;
       style.transform = "";
       style.transformOrigin = "";
-      style.position = "";
       style.zIndex = "";
     }
   }, []);
@@ -68,7 +67,6 @@ export function useMenuPlacements(
         const style = nodes.current[id]!.style;
         style.transformOrigin = "top left";
         style.transform = `translate(${placed.x - from.x}px, ${placed.y - from.y}px) scale(${factor})`;
-        style.position = "relative";
         style.zIndex = String(MENU_REGIONS.indexOf(id) + 1);
       }
       const next = JSON.stringify(natural);

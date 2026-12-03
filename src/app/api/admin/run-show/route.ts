@@ -3,8 +3,9 @@ import { getContentStrict, patchContent } from "@/lib/store";
 import { isFromPastShow, lastPastShowDate, parsePreload, pickRandom, submissionWindow } from "@/lib/decisions";
 import { canRunShow } from "@/lib/auth";
 import { addSubmission, getSubmission, listPile, markShown, putBack } from "@/lib/submissions";
-import { clearLiveSelection, readLineup, readLiveSelection, readMenu, readMenuLayout, startExplainer, writeLineup, writeLiveSelection, writeMenu, writeMenuLayout } from "@/lib/live-store";
+import { clearLiveSelection, readLineup, readLiveSelection, readMenu, readMenuLayout, readMenuCountdown, startExplainer, writeLineup, writeLiveSelection, writeMenu, writeMenuLayout, writeMenuCountdown } from "@/lib/live-store";
 import { validateMenuLayout } from "@/lib/menu-layout";
+import { validateMenuCountdown } from "@/lib/menu-countdown";
 import { DEFAULT_TIMING, MAX_PERFORMERS, QUESTIONS_MAX, clearFinished, freshLineup, keepUnseen, parseCardTiming, parseTiming, rearrange, segmentScreen, segmentStatus, setCardTiming, setLineupTiming, slotCountFor, slottedIds, startPerformer, stopAll, type Lineup, type PerformerInput } from "@/lib/segment";
 import { readDrinks, writeDrinks } from "@/lib/live-store";
 import { cleanColor, cleanMarquee, menuView, parseCustomMenuChange } from "@/lib/drink-menu";
@@ -64,7 +65,7 @@ export async function GET(request: Request) {
     screenReads.catch(() => {});
     // Which build the TV last said it runs. Only a hint for the host: a failed read just shows no hint.
     const screenBuild = readScreenBuild(space).catch(() => null);
-    const [pile, onScreen, content, menu, segment, menuLayout] = await Promise.all([listPile({}, space), readLiveSelection(space), getContentStrict(), readMenu(space), readLineup(space), readMenuLayout(space)]);
+    const [pile, onScreen, content, menu, segment, menuLayout, menuCountdown] = await Promise.all([listPile({}, space), readLiveSelection(space), getContentStrict(), readMenu(space), readLineup(space), readMenuLayout(space), readMenuCountdown(space)]);
     const current = currentOnly(pile.submissions, content.shows, space);
     const now = Date.now();
     const status = segmentStatus(segment, now);
@@ -104,6 +105,7 @@ export async function GET(request: Request) {
       selected,
       ...menuView(menu),
       menuLayout,
+      menuCountdown,
       questionsOpen: content.weekly.enabled && submissionWindow(content.weekly, content.shows).open,
       manualOpen: content.weekly.enabled && content.weekly.alwaysOpen,
       pageLive: content.weekly.enabled,
@@ -153,6 +155,16 @@ export async function POST(request: Request) {
   }
   if (!body || typeof body !== "object") {
     return NextResponse.json({ error: "Choose a question or clear the screen." }, { status: 400, headers });
+  }
+  if ("menuCountdown" in body) {
+    const parsed = validateMenuCountdown(body.menuCountdown);
+    if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400, headers });
+    try {
+      return NextResponse.json({ menuCountdown: await writeMenuCountdown(parsed.countdown, space) }, { headers });
+    } catch (error) {
+      console.error("[run-show] menu countdown failed", error);
+      return NextResponse.json({ error: "Could not save the showtime countdown. Try again." }, { status: 503, headers });
+    }
   }
   if ("menuLayout" in body) {
     const parsed = validateMenuLayout(body.menuLayout);
