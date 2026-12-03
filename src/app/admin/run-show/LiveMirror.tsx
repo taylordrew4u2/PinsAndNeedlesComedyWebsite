@@ -24,9 +24,10 @@ const isSmall = (): boolean | null => window.matchMedia(SMALL).matches;
  * endpoint the projector does (half as often, to spare GitHub reads), so it
  * changes within a few seconds of the projector.
  */
-export default function LiveMirror({ version }: { version: number }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0);
+export default function LiveMirror({ version, onEditMenu, ready = true }: { version: number; onEditMenu?: (pageKey?: string | null) => void; ready?: boolean }) {
+  const preview = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
   // On a phone or small tablet the mirror waits for a tap: it is the whole projector page, at projector size,
   // running inside this one, and that is a lot to ask of a phone alongside the Control Center.
   const small = useSyncExternalStore(subscribeSmall, isSmall, () => null);
@@ -34,31 +35,70 @@ export default function LiveMirror({ version }: { version: number }) {
   const show: boolean | null = small === null ? null : tapped || !small;
 
   useEffect(() => {
+    if (!expanded) return;
+    const node = dialog.current;
+    const previous = document.activeElement;
+    node?.showModal();
+    return () => {
+      node?.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [expanded]);
+
+  const enlarge = () => {
+    setTapped(true);
+    if (onEditMenu) onEditMenu(preview.current?.querySelector("iframe")?.contentDocument?.querySelector("[data-menu-page]")?.getAttribute("data-menu-page"));
+    else setExpanded(true);
+  };
+  const cue = onEditMenu ? "Enlarge and arrange menu" : "Enlarge live preview";
+
+  return (
+    <>
+      <div ref={preview} className="relative aspect-video w-full overflow-hidden rounded-lg border border-white/20 bg-black">
+        <MirrorFrame version={version} show={Boolean(show)} title="Live screen mirror" />
+        <button type="button" aria-label={cue} disabled={!ready} onClick={enlarge} className="group absolute inset-0 z-10 cursor-zoom-in rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-wait">
+          {show === false ? (
+            <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-neutral-300">
+              <span className="rounded-md border border-white/30 px-4 py-2 font-semibold text-white">{cue} ↗</span>
+              <span className="px-4 text-xs text-neutral-500">Tap the preview to open it full size.</span>
+            </span>
+          ) : <span className="absolute bottom-2 right-2 rounded border border-white/25 bg-black/85 px-2.5 py-1.5 text-xs font-semibold text-white group-hover:border-sky-300 group-hover:text-sky-100">{ready ? `${cue} ↗` : "Loading preview…"}</span>}
+        </button>
+      </div>
+      <dialog ref={dialog} aria-labelledby="large-live-preview-title" onClose={() => setExpanded(false)} className="m-auto max-h-[calc(100dvh-24px)] max-w-none overflow-auto rounded-xl border border-white/25 bg-neutral-950 p-4 text-white backdrop:bg-black/80" style={{ width: "min(1640px, calc(100vw - 24px), calc((100dvh - 120px) * 1.77778))" }}>
+        {expanded ? <>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 id="large-live-preview-title" className="text-base font-semibold">Live preview</h2>
+            <button type="button" onClick={() => setExpanded(false)} className="min-h-11 rounded-md border border-white/25 px-3 py-2 text-sm">Close preview</button>
+          </div>
+          <div className="relative aspect-video overflow-hidden rounded-md bg-black"><MirrorFrame version={version} show title="Enlarged live screen" /></div>
+          <p className="mt-3 text-xs text-neutral-400">The live screen, at projector size. Show either drink menu to arrange its blocks here.</p>
+        </> : null}
+      </dialog>
+    </>
+  );
+}
+
+/** Every size of preview uses a projector-sized page, scaled as one piece. */
+function MirrorFrame({ version, show, title }: { version: number; show: boolean; title: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0);
+  useEffect(() => {
     const element = box.current;
     if (!element) return;
-    // ResizeObserver reports once on observe, which sets the first scale.
     const observer = new ResizeObserver(([entry]) => setScale(entry.contentRect.width / SCREEN_WIDTH));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-
-  return (
-    <div ref={box} className="relative aspect-video w-full overflow-hidden rounded-lg border border-white/20 bg-black">
-      {show === false ? (
-        <button type="button" onClick={() => setTapped(true)} className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-sm text-neutral-300">
-          <span className="rounded-md border border-white/30 px-4 py-2 font-semibold text-white">Show live preview</span>
-          <span className="text-xs text-neutral-500">Off by default on phones, to keep this page light.</span>
-        </button>
-      ) : null}
+  return <div ref={box} className="absolute inset-0">
       {show ? <iframe
         key={version}
         src="/bad-decisions/live"
-        title="Live screen mirror"
+        title={title}
         aria-hidden="true"
         tabIndex={-1}
         style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT, transform: `scale(${scale})`, transformOrigin: "top left", opacity: scale ? 1 : 0 }}
         className="pointer-events-none absolute left-0 top-0 border-0"
       /> : null}
-    </div>
-  );
+    </div>;
 }

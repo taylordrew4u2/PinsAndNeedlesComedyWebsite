@@ -113,14 +113,20 @@ change any other screen's live setting. The live screen URL stays
 `https://pinsandneedlescomedy.com/bad-decisions/live`. Rehearsal controls have been
 removed; existing practice data is left untouched and separate from live data.
 
-**Arrange the menu.** Open **Arrange menu** in the Control Center, then **Open
-large editor**. Drag the venue/title, QR, drink list, bartender, service note or
-marquee; pull a corner to resize it in proportion. Choose a block from the list
+**Arrange the menu.** Click or tap the Control Center's live preview while a
+menu is showing to open the large editor. Menu previews in Setup and Drink list
+open it too, including their unsaved preview content. Drag the venue/title, QR,
+drink list, bartender, service note or marquee; pull a corner to resize it in proportion. Choose a block from the list
 to reach overlapping items. Arrow keys move it (Shift takes larger steps), and
 the Size buttons also resize it. Show night and Daytime preview the actual TV
 menu. **Save layout** applies the arrangement to both menus; **Discard changes**
 restores the saved layout. **Reset layout** previews the automatic arrangement,
 which takes effect after saving. Hidden blocks keep their saved positions.
+Change the bartender's name and name color beside the live preview or inside
+the large editor. Pick a preset, use the color picker, or enter a hex color;
+the large menu previews the change before **Save bartender** applies it to
+both menus. Clicking the live preview while no menu is showing enlarges the
+current live screen.
 
 **Show simulator.** `npm run build && npm run simulate` plays a whole show
 night on a stand-in copy of the site: the production build on a fake GitHub

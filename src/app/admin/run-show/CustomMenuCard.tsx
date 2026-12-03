@@ -17,6 +17,7 @@ import { adminQrPreviewSrc, cleanAssetUrl, cleanQrLink, qrChoiceProblem, withHtt
 import QrChooser, { type QrChoice } from "./QrChooser";
 import { SaveBadge, SaveButton, useSaveTracker } from "./SaveBadge";
 import type { MenuLayout } from "@/lib/menu-layout";
+import type { MenuEditorPreview } from "./MenuLayoutCard";
 
 type Props = {
   /** What is saved now ("" for each default). */
@@ -35,6 +36,8 @@ type Props = {
   save: (change: Partial<CustomMenuSettings>) => Promise<boolean>;
   /** Takes the host to the one box for tonight's bartender, under the live screen. */
   editBartender: () => void;
+  /** Enlarge the exact current preview, including menu edits not saved yet. */
+  onEnlarge: (preview: MenuEditorPreview) => void;
   /** Hears where the card's saving stands, for a sign at the top of the page. */
   onPhase?: (phase: SavePhase) => void;
 };
@@ -86,7 +89,7 @@ function useSettled<T>(value: T, ms: number): T {
  * page by page, before anything is saved, and Save sends only what changed.
  * Folded until opened, and its typing stays put while it is folded.
  */
-export default function CustomMenuCard({ saved, layout, marqueeStyle, drinks, samePriceLine, live, busy, save, editBartender, onPhase }: Props) {
+export default function CustomMenuCard({ saved, layout, marqueeStyle, drinks, samePriceLine, live, busy, save, editBartender, onEnlarge, onPhase }: Props) {
   // Only what the host has touched; everything else shows the saved value.
   const [draft, setDraft] = useState<Partial<CustomMenuSettings>>({});
   // A picture on its way up: Save waits for its address.
@@ -346,7 +349,7 @@ export default function CustomMenuCard({ saved, layout, marqueeStyle, drinks, sa
 
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-neutral-400">Preview</p>
-          <div className="relative mt-2 aspect-video w-full overflow-hidden rounded-md border border-white/15" role="img" aria-label="Preview of the custom menu, as the live screen will draw it">
+          <div className="relative mt-2 aspect-video w-full overflow-hidden rounded-md border border-white/15" role="group" aria-label="Preview of the custom menu, as the live screen will draw it">
             <DrinkMenu
               layout={layout}
               contained
@@ -358,6 +361,9 @@ export default function CustomMenuCard({ saved, layout, marqueeStyle, drinks, sa
               page={shownPage}
               onFit={setFit}
             />
+            <button type="button" onClick={() => onEnlarge({ custom: { ...next, qrTo: previewLink }, drinks, page: shownPage, marquee: marquee || null })} aria-label="Enlarge daytime menu preview and arrange" className="group absolute inset-0 z-10 cursor-zoom-in rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300">
+              <span className="absolute bottom-2 right-2 rounded border border-white/25 bg-black/85 px-2.5 py-1.5 text-xs font-semibold text-white group-hover:border-sky-300 group-hover:text-sky-100">Enlarge and arrange ↗</span>
+            </button>
           </div>
           {rotating ? (
             <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Preview the pages it takes turns with">

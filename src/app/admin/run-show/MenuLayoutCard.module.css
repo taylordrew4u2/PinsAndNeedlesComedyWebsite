@@ -16,6 +16,26 @@
   pointer-events: none;
 }
 
+.enlarge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  cursor: zoom-in;
+  background: transparent;
+}
+.enlarge span {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid #ffffff60;
+  border-radius: 4px;
+  background: #000c;
+  color: white;
+  font-size: 12px;
+}
+.enlarge:focus-visible { outline: 3px solid #7dd3fc; outline-offset: -3px; }
+
 .board {
   position: absolute;
   pointer-events: none;
@@ -113,6 +133,10 @@
 
 @media (min-width: 900px) {
   .workspace { grid-template-columns: minmax(0, 1fr) 250px; }
+}
+
+@media (min-width: 1200px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) 320px; }
 }
 
 @media (max-width: 600px) {
