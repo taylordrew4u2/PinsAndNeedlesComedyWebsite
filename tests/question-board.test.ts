@@ -55,7 +55,7 @@ test("tabs and search narrow the list; counts match the tabs", () => {
   assert.deepEqual(filterRows(rows, "sets", "").map((row) => row.question.id), ["in-set"]);
   assert.deepEqual(filterRows(rows, "shown", "").map((row) => row.question.id), ["live", "done"]);
   assert.deepEqual(filterRows(rows, "all", "ohio").map((row) => row.question.id), ["in-set"]);
-  assert.deepEqual(filterCounts(rows), { all: 6, waiting: 2, sets: 1, shown: 2, archived: 1 });
+  assert.deepEqual(filterCounts(rows), { all: 5, waiting: 2, sets: 1, shown: 2, archived: 1 });
 });
 
 test("an unnamed card reads by its place in the lineup", () => {
@@ -100,4 +100,11 @@ test("an edit reaches the in-set records too", () => {
   const next = withEdit(board, edited);
   assert.equal(next.inSets?.[0].decision, "Should I move to Iowa?");
   assert.equal(next.lineup.performers[0].slots[0]?.question, "Should I move to Iowa?");
+});
+
+test("the All tab leaves archived questions out; the Archived tab still has them", () => {
+  const archived = { id: "old", decision: "Old one", name: "", createdAt: "", status: "archived" as const, drawnAt: "" };
+  const rows = boardRows({ selected: null, lineup: { performers: [] } as never, submissions: [], shown: [], archived: [archived] } as never);
+  assert.deepEqual(filterRows(rows, "all", ""), []);
+  assert.deepEqual(filterRows(rows, "archived", "").map((row) => row.question.id), ["old"]);
 });

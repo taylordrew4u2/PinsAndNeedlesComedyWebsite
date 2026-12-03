@@ -8,6 +8,7 @@ import {
   listDir as githubList,
   readFile as githubRead,
   writeFile as githubWrite,
+  writeFiles as githubWriteMany,
 } from "./github-store";
 import { countIdsSince, sortSubmissions, submissionId } from "./decisions";
 import { mapWithLimit, planReads, pruneTo, type PileEntry } from "./pile";
@@ -425,6 +426,17 @@ export async function archiveAll(limit = ARCHIVE_BATCH): Promise<{ archived: num
   );
 
   const batch = live.slice(0, Math.max(1, limit));
+  if (driver === "github" && batch.length) {
+    // One commit for the whole batch. One commit per question raced the
+    // branch and failed the fresh show with a 409 partway through.
+    const files = batch.map((submission) => {
+      caches.live.delete(submission.id);
+      const next: Submission = { ...submission, status: "archived" };
+      return { path: fileFor(submission.id, "live"), bytes: Buffer.from(JSON.stringify(next, null, 2), "utf8") };
+    });
+    await githubWriteMany(requireGithub(), files, `Archive ${files.length} question${files.length === 1 ? "" : "s"}`);
+    return { archived: batch.length, remaining: live.length - batch.length };
+  }
   await mapWithLimit(batch, WRITE_CONCURRENCY, (submission) =>
     // On GitHub the version is the blob sha the write needs; elsewhere it is
     // not, and the driver ignores it.
