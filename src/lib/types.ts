@@ -348,7 +348,15 @@ export type Submission = {
    */
   originalDecision?: string;
   originalName?: string;
+  /**
+   * Where it came from: "host" for a question the host typed in ahead
+   * (Preload questions), "text" for one texted in. Absent for the public
+   * form, and for anything stored before this was recorded.
+   */
+  source?: SubmissionSource;
 };
+
+export type SubmissionSource = "host" | "text";
 
 export type ShowsPage = {
   heading: string;

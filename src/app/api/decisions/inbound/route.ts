@@ -130,7 +130,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    await addSubmission(clean.decision, "");
+    await addSubmission(clean.decision, "", "live", "text");
   } catch (error) {
     console.error("[inbound] save failed:", error);
     return NextResponse.json({ ok: false, error: "Could not save" }, { status: 500 });

@@ -90,6 +90,8 @@ export async function GET(request: Request) {
       submissions: live.filter((item) => !item.shownAt && item.id !== selected?.submissionId && !lined.has(item.id)),
       shown: live.filter((item) => item.shownAt || item.id === selected?.submissionId),
       archived: current.filter((item) => item.status === "archived"),
+      // The records behind the questions waiting in a card, so the Questions screen can show where each came from.
+      inSets: live.filter((item) => lined.has(item.id) && !item.shownAt && item.id !== selected?.submissionId),
       truncated: pile.truncated,
       selected,
       ...menuView(menu),
@@ -344,7 +346,7 @@ export async function POST(request: Request) {
       // Straight into the pile: no QR window, no throttle. One at a time keeps
       // GitHub-driver commits from racing each other.
       const added: Submission[] = [];
-      for (const decision of clean.decisions) added.push(await addSubmission(decision, clean.name, space));
+      for (const decision of clean.decisions) added.push(await addSubmission(decision, clean.name, space, "host"));
       return NextResponse.json({ added }, { headers });
     } catch (error) {
       console.error("[run-show] preload failed", error);

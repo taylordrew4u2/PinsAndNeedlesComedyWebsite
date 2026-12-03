@@ -32,6 +32,7 @@ import { parseMessage, type MessageChange, type ScreenMessage } from "@/lib/scre
 import { screenStatus } from "@/lib/screen-status";
 import QuestionEditor from "./QuestionEditor";
 import QuestionSearch from "./QuestionSearch";
+import QuestionsManager from "./QuestionsManager";
 import { matchesSearch, onScreenQuestion, withEdit, type QuestionChange } from "@/lib/questions";
 import { openCard } from "./open-card";
 
@@ -45,6 +46,8 @@ type State = {
   submissions: Submission[];
   shown: Submission[];
   archived: Submission[];
+  /** The records behind questions waiting in a card; missing from an older server. */
+  inSets?: Submission[];
   selected: LiveSelection | null;
   truncated: boolean;
   questionsOpen: boolean;
@@ -146,6 +149,9 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   const [editing, setEditing] = useState<Editing | null>(null);
   // What the host typed to find a waiting question; only narrows the list on this page.
   const [search, setSearch] = useState("");
+  // The full-screen Questions screen is open.
+  const [managing, setManaging] = useState(false);
+  const closeManager = useCallback(() => setManaging(false), []);
   // Ticks while the segment runs, so its clock counts down between polls.
   const [now, setNow] = useState(() => Date.now());
   const ping = useSyncExternalStore(subscribePing, readPing, () => false);
@@ -426,15 +432,21 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       } : current);
     }, "Could not put that question back.");
 
-  const preload = async () => {
+  /** Questions the host typed, one per line, into the pile; the new records, or null when it failed. */
+  const addQuestions = async (text: string, name: string): Promise<Submission[] | null> => {
     let added: Submission[] = [];
-    const ok = await change(API, { preload: { text: preloadText, name: preloadName } }, (data) => {
+    const ok = await change(API, { preload: { text, name } }, (data) => {
       added = Array.isArray(data.added) ? (data.added as Submission[]) : [];
       // The host typed these: they are not "new arrivals" and should not ping.
       known.current = new Set([...(known.current ?? []), ...added.map((item) => item.id)]);
       setState((current) => current ? { ...current, submissions: [...current.submissions, ...added] } : current);
     }, "Could not add those questions.");
-    if (!ok) return;
+    return ok ? added : null;
+  };
+
+  const preload = async () => {
+    const added = await addQuestions(preloadText, preloadName);
+    if (!added) return;
     setPreloadText("");
     setNotice(added.length === 1 ? "1 question added to the pile." : `${added.length} questions added to the pile.`);
     await refresh();
@@ -670,6 +682,11 @@ export default function ControlCenter({ build = "", producer = false }: { build?
           </div>
           <div className="flex flex-wrap items-center gap-2 [&>a]:inline-flex [&>a]:min-h-11 [&>a]:items-center sm:[&>a]:min-h-0">
             {state ? <SavePill cards={Object.entries(phases)} /> : null}
+            {state ? (
+              <button type="button" onClick={() => setManaging(true)} className="inline-flex min-h-11 items-center rounded-md bg-[#ff2e4d] px-4 py-2 text-sm font-semibold text-white sm:min-h-0">
+                📋 All questions
+              </button>
+            ) : null}
             {producer ? null : <a href="/admin" className="rounded-md border border-white/30 px-4 py-2 text-sm">Admin</a>}
             <a href="/bad-decisions/live" target="_blank" rel="noopener noreferrer" className="rounded-md bg-white px-4 py-2 text-sm font-semibold text-black">
               Open live screen
@@ -689,7 +706,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
           </div>
         ) : null}
         {/* Pinned to the window rather than the page, so a press far down (a drink list or settings save) still shows what happened. */}
-        <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex flex-col items-center gap-2 px-4">
+        <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[80] flex flex-col items-center gap-2 px-4">
           {error ? (
             <div role="alert" className="pointer-events-auto flex max-w-xl items-start gap-2 rounded-lg border border-red-400/60 bg-neutral-900/95 py-2 pl-4 pr-2 text-sm text-red-200 shadow-lg">
               <span className="min-w-0 flex-1 py-0.5">{error}</span>
@@ -862,6 +879,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-base">Questions{state ? ` (${waiting.length})` : ""}</h2>
               <div className="flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => setManaging(true)} disabled={!state} className="min-h-11 rounded-md border border-[#ff2e4d]/70 px-3 py-2 text-sm text-[#ff8a9c] disabled:opacity-40 sm:min-h-0">📋 Manage all</button>
                 <label className="flex min-h-11 cursor-pointer items-center gap-1.5 text-xs text-neutral-400 sm:min-h-0">
                   <input type="checkbox" className="h-4 w-4 accent-white" checked={ping} onChange={(event) => writePing(event.target.checked)} />
                   Ping when one arrives
@@ -1086,6 +1104,28 @@ export default function ControlCenter({ build = "", producer = false }: { build?
           </section>
         </div>
       </div>
+      {state && managing ? (
+        <QuestionsManager
+          lineup={state.lineup}
+          clock={setClock}
+          submissions={state.submissions}
+          shown={state.shown}
+          archived={state.archived}
+          inSets={state.inSets}
+          selected={state.selected}
+          busy={busy}
+          running={running}
+          close={closeManager}
+          editQuestion={editQuestion}
+          remove={remove}
+          show={select}
+          putBack={putBack}
+          restore={restore}
+          saveLineup={saveLineup}
+          addQuestions={addQuestions}
+          say={setNotice}
+        />
+      ) : null}
     </main>
   );
 }

@@ -100,7 +100,7 @@ export async function POST(request: Request) {
   if (!clean) return reply("Send the decision itself and we'll put it in the pile.");
 
   try {
-    await addSubmission(clean.decision, "");
+    await addSubmission(clean.decision, "", "live", "text");
   } catch (error) {
     console.error("[sms] save failed:", error);
     return reply("Couldn't save that one — try sending it again.");

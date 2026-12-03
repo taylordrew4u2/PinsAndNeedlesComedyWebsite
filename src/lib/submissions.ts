@@ -13,7 +13,7 @@ import { countIdsSince, sortSubmissions, submissionId } from "./decisions";
 import { mapWithLimit, planReads, pruneTo, type PileEntry } from "./pile";
 import { editedSubmission, type QuestionChange } from "./questions";
 import { storagePrefix, type Space } from "./space";
-import type { Submission, SubmissionStatus } from "./types";
+import type { Submission, SubmissionSource, SubmissionStatus } from "./types";
 
 /**
  * Audience submissions for the weekly show.
@@ -143,6 +143,7 @@ function parse(bytes: string | Buffer): Submission | null {
       // The sender's own words, kept once the host has edited them.
       ...(typeof value.originalDecision === "string" ? { originalDecision: value.originalDecision } : {}),
       ...(typeof value.originalName === "string" ? { originalName: value.originalName } : {}),
+      ...(value.source === "host" || value.source === "text" ? { source: value.source } : {}),
     };
   } catch {
     return null;
@@ -176,7 +177,8 @@ export async function getSubmission(id: string, space: Space = "live"): Promise<
 export async function addSubmission(
   decision: string,
   name: string,
-  space: Space = "live"
+  space: Space = "live",
+  source?: SubmissionSource
 ): Promise<Submission> {
   const now = new Date();
   const submission: Submission = {
@@ -186,6 +188,7 @@ export async function addSubmission(
     createdAt: now.toISOString(),
     status: "open",
     drawnAt: "",
+    ...(source ? { source } : {}),
   };
   await write(submission, null, space);
   return submission;

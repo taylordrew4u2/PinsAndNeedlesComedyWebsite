@@ -103,6 +103,8 @@ type Board = {
   submissions: Submission[];
   shown: Submission[];
   archived: Submission[];
+  /** The records behind questions waiting in a card; missing from an older server. */
+  inSets?: Submission[];
   selected: LiveSelection | null;
   lineup: Lineup;
 };
@@ -119,6 +121,7 @@ export function withEdit<T extends Board>(board: T, submission: Submission): T {
     submissions: swap(board.submissions),
     shown: swap(board.shown),
     archived: swap(board.archived),
+    ...(board.inSets ? { inSets: swap(board.inSets) } : {}),
     selected: selectionAfterEdit(board.selected, submission) ?? board.selected,
     lineup: lineupAfterEdit(board.lineup, submission) ?? board.lineup,
   };
