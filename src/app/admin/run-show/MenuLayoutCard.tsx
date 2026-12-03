@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import DrinkMenu from "@/components/DrinkMenu";
-import { DEFAULT_MARQUEE, customLookOf, customSettingsOf, marqueeSpeedOf, readBartenderLook, type MenuStyle, type MenuView } from "@/lib/drink-menu";
+import { DEFAULT_MARQUEE, customLookOf, customSettingsOf, marqueeSpeedOf, readBartenderLook, type CustomMenuSettings, type MenuStyle, type MenuView } from "@/lib/drink-menu";
+import type { MenuPage } from "@/lib/menu-rotation";
+import BartenderField, { type BartenderChange } from "./BartenderField";
 import { boardDrinks, type DrinkList } from "@/lib/drink-list";
 import { MENU_HEIGHT, MENU_REGIONS, MENU_REGION_LABELS, MENU_SCREEN_PADDING, MENU_WIDTH, moveMenuBox, renderedMenuBox, resizeMenuBox, type MenuBox, type MenuLayout, type MenuRegion } from "@/lib/menu-layout";
 import { adminQrPreviewSrc, boardQr } from "@/lib/screen-qr";
@@ -11,7 +13,17 @@ import { savePhase, type SavePhase } from "@/lib/save-state";
 import { SaveBadge, SaveButton, useSaveTracker } from "./SaveBadge";
 import styles from "./MenuLayoutCard.module.css";
 
+export type MenuEditorPreview = {
+  custom?: CustomMenuSettings;
+  drinks?: DrinkList | null;
+  page?: MenuPage | null;
+  marquee?: string | null;
+};
+export type MenuLayoutHandle = { open: (mode?: MenuStyle, preview?: MenuEditorPreview) => void };
+
 type Props = {
+  editorRef?: Ref<MenuLayoutHandle>;
+  saveBartender: (change: BartenderChange) => Promise<boolean>;
   saved: MenuLayout | null;
   view: MenuView;
   screen: ScreenSettings;
@@ -41,11 +53,14 @@ function layoutKey(layout: MenuLayout | null | undefined): string {
 }
 
 /** The host edits the exact TV component; only its outlines and handles belong to the editor. */
-export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, busy, save, onPhase }: Props) {
+export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, busy, save, saveBartender, editorRef, onPhase }: Props) {
   // Undefined follows the server; null is an explicit, unsaved reset to automatic placement.
   const [draft, setDraft] = useState<MenuLayout | null | undefined>(undefined);
   const [previewMode, setPreviewMode] = useState<MenuStyle | null>(null);
   const mode = previewMode ?? view.menuStyle;
+  const [snapshot, setSnapshot] = useState<MenuEditorPreview | null>(null);
+  const [bartenderDraft, setBartenderDraft] = useState<BartenderChange>({});
+  const [bartenderPhase, setBartenderPhase] = useState<SavePhase>("saved");
   const [selected, setSelected] = useState<MenuRegion | null>(null);
   const [natural, setNatural] = useState<MenuLayout>({});
   const [open, setOpen] = useState(false);
@@ -54,16 +69,37 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
   const { memo, fresh, track } = useSaveTracker();
   const value = draft === undefined ? saved : draft;
   const dirty = layoutKey(value) !== layoutKey(saved);
-  const shownDrinks = useMemo(() => boardDrinks(drinks, view.menuSamePriceLine), [drinks, view.menuSamePriceLine]);
-  const custom = customLookOf(customSettingsOf(view), adminQrPreviewSrc);
-  const standardBartender = readBartenderLook({ name: view.menuBartender, font: view.menuBartenderFont, color: view.menuBartenderColor || view.menuColor, label: view.menuBartenderLabel });
-  const marquee = view.marqueeOn ? mode === "custom" ? view.marqueeCustom || null : view.marquee || DEFAULT_MARQUEE : null;
+  const previewDrinks = snapshot && "drinks" in snapshot ? snapshot.drinks ?? null : drinks;
+  const shownDrinks = useMemo(() => boardDrinks(previewDrinks, view.menuSamePriceLine), [previewDrinks, view.menuSamePriceLine]);
+  const savedSettings = customSettingsOf(view);
+  const previewSettings = { ...(snapshot?.custom ?? savedSettings), ...bartenderDraft };
+  const custom = customLookOf(previewSettings, adminQrPreviewSrc);
+  const standardBartender = readBartenderLook({ name: previewSettings.bartender, font: previewSettings.bartenderFont, color: previewSettings.bartenderColor || previewSettings.color, label: previewSettings.bartenderLabel });
+  const marquee = snapshot && "marquee" in snapshot ? snapshot.marquee : view.marqueeOn ? mode === "custom" ? view.marqueeCustom || null : view.marquee || DEFAULT_MARQUEE : null;
   const selectedBox = selected && natural[selected] ? renderedMenuBox(natural[selected]!, value?.[selected]) : undefined;
   const selectedNatural = selected ? natural[selected] : undefined;
-  const phase = savePhase(dirty, memo);
+  const layoutPhase = savePhase(dirty, memo);
+  const phase = (["failed", "saving", "unsaved"] as const).find((entry) => entry === layoutPhase || entry === bartenderPhase) ?? "saved";
   const report = useRef(onPhase);
   useEffect(() => { report.current = onPhase; });
   useEffect(() => { report.current?.(phase); }, [phase]);
+
+  useImperativeHandle(editorRef, () => ({ open: (nextMode, nextPreview) => {
+    setPreviewMode(nextMode ?? null);
+    setSnapshot(nextPreview ?? null);
+    setNatural({});
+    setSelected("bartender");
+    setExpanded(true);
+  } }), []);
+
+  const previewBartender = useCallback((change: BartenderChange) => {
+    setBartenderDraft((current) => JSON.stringify(current) === JSON.stringify(change) ? current : change);
+  }, []);
+  const savePreviewBartender = async (change: BartenderChange) => {
+    if (!await saveBartender(change)) return false;
+    setSnapshot((current) => current?.custom ? { ...current, custom: { ...current.custom, ...change } } : current);
+    return true;
+  };
 
   // Native dialog traps focus, supports Escape, and keeps the page behind the editor inert.
   useEffect(() => {
@@ -104,8 +140,9 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
   };
 
   const changeMode = (next: MenuStyle) => {
-    setPreviewMode(next);
     if (next === mode) return;
+    setPreviewMode(next);
+    setSnapshot((current) => current ? { ...( "drinks" in current ? { drinks: current.drinks } : {}) } : null);
     setNatural({});
     setSelected(null);
   };
@@ -127,16 +164,17 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
     place(selected, resizeMenuBox(selectedBox, "se", selectedBox.width * 0.05 * direction, selectedBox.height * 0.05 * direction));
   };
 
-  const preview = (
+  const preview = (interactive = false) => (
     <DrinkMenu
       contained
       layout={value}
-      onLayoutMeasure={measure}
+      onLayoutMeasure={interactive ? measure : undefined}
       qr={pageLive ? boardQr(previewQr(screen), "menu") : null}
       words={standardMenuWords(screen)}
       custom={mode === "custom" ? custom : null}
       bartender={standardBartender}
       drinks={shownDrinks}
+      page={snapshot?.page}
       marquee={marquee}
       marqueeSpeed={marqueeSpeedOf(view.marqueeSpeed)}
       marqueeColor={view.marqueeColor}
@@ -155,12 +193,27 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
         </div>
         {large ? <button type="button" onClick={() => setExpanded(false)} className={BUTTON}>Done editing</button> : <button type="button" onClick={() => setExpanded(true)} className={BUTTON}>Open large editor ↗</button>}
       </div>
-      <p className="text-xs text-neutral-400">Preview only. Drag a block to move it; pull a corner to resize. Save applies this arrangement to both menus.</p>
+      <p className="text-xs text-neutral-400">Drag a block to move it; pull a corner to resize. Save layout applies this arrangement to both menus. Change the bartender’s name and color beside the preview.</p>
+      {snapshot && ("custom" in snapshot || "drinks" in snapshot) ? <p className="text-xs text-amber-200">Text and drink changes from the menu card stay in preview until you save that card. Save layout changes placement only.</p> : null}
       <div className={large ? styles.workspace : "space-y-3"}>
         <LayoutCanvas natural={natural} layout={value} selected={selected} select={setSelected} place={place} busy={busy}>
-          {preview}
+          {preview(expanded)}
         </LayoutCanvas>
         <div className="min-w-0 space-y-3">
+          <BartenderField
+            idPrefix="menu-layout-bartender"
+            name={snapshot?.custom?.bartender ?? savedSettings.bartender}
+            label={snapshot?.custom?.bartenderLabel ?? savedSettings.bartenderLabel}
+            font={previewSettings.bartenderFont}
+            color={savedSettings.bartenderColor}
+            previewColor={snapshot?.custom?.bartenderColor}
+            fallbackColor={previewSettings.color}
+            live={view.menu}
+            busy={busy}
+            save={savePreviewBartender}
+            onPreview={previewBartender}
+            onPhase={setBartenderPhase}
+          />
           <fieldset>
             <legend className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-400">Choose a block</legend>
             <div className="grid grid-cols-2 gap-1.5">
@@ -187,7 +240,7 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
           {MENU_REGIONS.some((region) => !natural[region]) ? <p className="text-xs text-neutral-500">Hidden blocks stay off. Enable a QR in Show QR or Daytime menu, add a Bartender, or add a note or marquee in its card.</p> : null}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+      <div className="sticky bottom-0 z-20 flex flex-wrap items-center gap-2 border-t border-white/10 bg-neutral-900/95 py-3 backdrop-blur">
         <SaveButton dirty={dirty} memo={memo} fresh={fresh} busy={busy} label="Save layout" onClick={() => void submit()} />
         <button type="button" disabled={busy || !dirty} onClick={() => setDraft(undefined)} className={BUTTON}>Discard changes</button>
         <button type="button" disabled={busy || value === null} onClick={() => setDraft(null)} className={BUTTON}>Reset layout</button>
@@ -197,16 +250,24 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
   );
 
   return (
-    <details id="menu-layout-card" className="mt-4 rounded-lg border border-sky-300/40 p-4" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="-my-3 cursor-pointer py-3 text-sm sm:my-0 sm:py-0">↔ Arrange the menu<SaveBadge dirty={dirty} memo={memo} fresh={fresh} /></summary>
-      <div className="mt-3">
-        <p className="mb-3 text-sm text-neutral-400">Move and resize the venue, QR, drinks, bartender, service note and marquee. The preview uses the same menu as the TV. Changes wait here until you save.</p>
-        {open && !expanded ? editor(false) : null}
-      </div>
+    <>
+      <details id="menu-layout-card" className="mt-4 rounded-lg border border-sky-300/40 p-4" onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary className="-my-3 cursor-pointer py-3 text-sm sm:my-0 sm:py-0">↔ Arrange the menu<SaveBadge dirty={dirty || bartenderPhase === "unsaved" || bartenderPhase === "failed"} memo={memo} fresh={fresh} /></summary>
+        <div className="mt-3">
+          <p className="mb-3 text-sm text-neutral-400">Click the preview to open the large editor. Drag and resize the menu there, or change the bartender’s name and color.</p>
+          {open ? <div className={styles.canvas}>
+            <div className={styles.menu} aria-hidden="true">{preview()}</div>
+            <button type="button" className={styles.enlarge} onClick={() => setExpanded(true)} aria-label="Open large menu editor">
+              <span>Click to enlarge and edit ↗</span>
+            </button>
+          </div> : null}
+        </div>
+      </details>
       <dialog ref={dialog} className={styles.dialog} aria-labelledby="menu-layout-title" onCancel={(event) => { event.preventDefault(); setExpanded(false); }} onClose={() => setExpanded(false)}>
-        {expanded ? <><h2 id="menu-layout-title" className="mb-3 text-lg font-semibold">Arrange the menu</h2>{editor(true)}</> : null}
+        <h2 id="menu-layout-title" className="mb-3 text-lg font-semibold">Arrange the menu</h2>
+        {editor(true)}
       </dialog>
-    </details>
+    </>
   );
 }
 

@@ -9,7 +9,7 @@ import BartenderField, { type BartenderChange } from "./BartenderField";
 import CustomMenuCard from "./CustomMenuCard";
 import DrinkListCard from "./DrinkListCard";
 import MarqueeCard from "./MarqueeCard";
-import MenuLayoutCard from "./MenuLayoutCard";
+import MenuLayoutCard, { type MenuLayoutHandle } from "./MenuLayoutCard";
 import { readMenuLayout, type MenuLayout } from "@/lib/menu-layout";
 import { boardDrinks, parseDrinkList, type DrinkList } from "@/lib/drink-list";
 import { menuPages } from "@/lib/menu-rotation";
@@ -147,6 +147,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   // The site was updated while this page was open; it says so rather than reloading over unsaved typing.
   const [updated, setUpdated] = useState(false);
   const [mirrorVersion, setMirrorVersion] = useState(0);
+  const menuEditor = useRef<MenuLayoutHandle>(null);
   // Ids that arrived while this page was open and have not been looked at yet.
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const [texting, setTexting] = useState<{ on: boolean; error: string }>({ on: false, error: "" });
@@ -836,9 +837,14 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 })}
               </div>
             </div>
-            <LiveMirror version={mirrorVersion} />
+            <LiveMirror version={mirrorVersion} ready={Boolean(state)} onEditMenu={state?.menu ? (pageKey) => {
+              const page = state.menuStyle === "custom" && pageKey && pageKey !== "full"
+                ? menuPages(boardDrinks(state.drinks, state.menuSamePriceLine)).find((entry) => entry.key === pageKey)
+                : undefined;
+              menuEditor.current?.open(state.menuStyle, page ? { page } : undefined);
+            } : undefined} />
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
-              <span>A copy of what the projector shows. It checks for changes every few seconds, so it can trail the projector by a moment.</span>
+              <span>Click or tap the preview to enlarge it.{state?.menu ? " Drag and resize the menu blocks in the larger view." : " It shows exactly what is on the projector."}</span>
               <button type="button" onClick={() => setMirrorVersion((value) => value + 1)} className="min-h-11 underline sm:min-h-0">Reload mirror</button>
             </div>
             <MessageCard
@@ -885,8 +891,9 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 name={state.menuBartender}
                 label={state.menuBartenderLabel}
                 font={state.menuBartenderFont}
-                color={state.menuBartenderColor || state.menuColor}
-                live={state.menu && state.menuStyle === "custom"}
+                color={state.menuBartenderColor}
+                fallbackColor={state.menuColor}
+                live={state.menu}
                 busy={busy}
                 save={saveBartender}
                 onPhase={phaseOf("bartender-field")}
@@ -922,6 +929,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 save={saveDrinks}
                 samePriceLine={state.menuSamePriceLine}
                 saveSamePriceLine={saveSamePriceLine}
+                onEnlarge={(preview) => menuEditor.current?.open("standard", preview)}
                 onPhase={phaseOf("drink-list-card")}
               />
             ) : null}
@@ -1134,12 +1142,14 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 busy={busy}
                 save={saveCustomMenu}
                 editBartender={() => openCard("bartender-field", "#bartender-name")}
+                onEnlarge={(preview) => menuEditor.current?.open("custom", preview)}
                 onPhase={phaseOf("custom-menu-card")}
               />
             ) : null}
 
             {state ? (
               <MenuLayoutCard
+                editorRef={menuEditor}
                 saved={state.menuLayout ?? null}
                 view={state}
                 screen={screenSettings}
@@ -1147,6 +1157,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 pageLive={state.pageLive}
                 busy={busy}
                 save={saveMenuLayout}
+                saveBartender={saveBartender}
                 onPhase={phaseOf("menu-layout-card")}
               />
             ) : null}

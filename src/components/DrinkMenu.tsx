@@ -247,6 +247,7 @@ export default function DrinkMenu({ qr, words = PRINTED_WORDS, marquee, custom, 
       <div
         ref={board}
         aria-label="Drink menu"
+        data-menu-page={page?.key ?? "full"}
         data-custom-layout={manual || undefined}
         style={{
           width: WIDTH, height: HEIGHT, flexShrink: 0, transform: `scale(${scale})`, transformOrigin: "center",
@@ -467,11 +468,15 @@ function Marquee({ text, color, speed, family, fontSize, regionRef }: { text: st
       // Same measure, same object: a new one would restart the crawl from the top.
       setSize((current) => (current.track === length && current.copies === copies ? current : { track: length, copies }));
     };
+    // A preview can stay mounted in a closed dialog. Measure its crawl when
+    // opening makes the SVG visible, even if the font was already loaded.
+    const observer = new ResizeObserver(measure);
+    if (probe.current?.ownerSVGElement) observer.observe(probe.current.ownerSVGElement);
     measure();
     void document.fonts.ready.then(measure);
     // A custom font is fetched only once it is used, after the first measure: measure again when it lands.
     document.fonts.addEventListener("loadingdone", measure);
-    return () => { active = false; document.fonts.removeEventListener("loadingdone", measure); };
+    return () => { active = false; observer.disconnect(); document.fonts.removeEventListener("loadingdone", measure); };
   }, [words, family, fontSize]);
 
   useEffect(() => {
