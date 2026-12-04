@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import { fetchWithin } from "@/lib/fetch-within";
-import { isNewerBuild, maySelfReload, quietScreen, screenSignature, soundNeededTap } from "@/lib/build";
+import { isNewerBuild } from "@/lib/build";
 import { modeQuery, type Space } from "@/lib/space";
 import DrinkMenu, { useBrokenImage } from "@/components/DrinkMenu";
 import { useMenuRotation } from "@/components/useMenuRotation";
@@ -17,7 +17,7 @@ import BadDecisionIntro, { INTRO_MS } from "@/components/BadDecisionIntro";
 import { customStingCache, loadCustomSting, pickQuestionSound, playCustomSting } from "@/lib/custom-sting";
 import Explainer from "@/components/Explainer";
 import LiveQuestionScreen from "@/components/LiveQuestionScreen";
-import { EXPLAINER_MS, EXPLAINER_STEPS, type ExplainerStep } from "@/lib/explainer";
+import { EXPLAINER_STEPS, type ExplainerStep } from "@/lib/explainer";
 import { EXPLAINER_SCORE_URL, playExplainerScore, type ExplainerScore } from "@/lib/explainer-audio";
 import { DEFAULT_LOOK, screenLook, soundUrl, standardMenuWords, type ScreenSettings } from "@/lib/screen-settings";
 import { DEFAULT_SOUND, soundFile } from "@/lib/question-sounds";
@@ -31,16 +31,10 @@ const POINTER_IDLE_MS = 2_500;
  * never stop the screen updating.
  */
 const POLL_TIMEOUT_MS = 8_000;
-/** Remembers which update this screen last reloaded itself for, so it never reloads twice for the same one. */
-const RELOAD_KEY = "pnc-live-reloaded-for";
-/** What was on screen just before a reload of its own, so whatever goes up meanwhile still gets its countdown, sting or Intro. */
-const CARRY_KEY = "pnc-live-carry";
 /** Set once this screen has told the site it is out of date, so it says so again when it is up to date. */
 const REPORTED_KEY = "pnc-live-reported-old";
-/** How often an out-of-date screen that cannot reload itself reminds the Control Center. */
+/** How often the live screen reports that newer software is available to the host. */
 const REPORT_EVERY_MS = 5 * 60_000;
-/** The page is fetched before a reload, to be sure it answers; that check counts for this long. */
-const PAGE_READY_MS = 30_000;
 /** After a tap there is no pointer to hide, so the controls stay long enough to reach. */
 const TOUCH_IDLE_MS = 5_000;
 /** A silent 3, 2, 1 before a newly picked question, so the room sees it coming (the host can change the number or turn it off). */
@@ -58,7 +52,7 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
   const [menu, setMenu] = useState(false);
   // Bumped whenever the screen switches (menu on/off, screen cleared, the Intro starting or ending): plays the wipe.
   const [wipe, setWipe] = useState(0);
-  // Which menu was up at the last poll ("off", "standard" or "custom"), so a switch between them wipes too.
+  // Which menu was up at the last poll: entering or leaving the menu transitions; changing its style updates in place.
   const menuSeen = useRef<string | undefined>(undefined);
   const [marquee, setMarquee] = useState<string | null>(null);
   // The custom menu's look, its own QR included; null for the standard menu.
@@ -86,10 +80,6 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
   const [segmentLeft, setSegmentLeft] = useState(0);
   // Browsers only allow sound after someone taps or clicks the page once; until then the button below asks for it.
   const audio = useRef<AudioContext | null>(null);
-  // Sound that only started after a tap: a reload could lose it (Safari and iPads want a tap on every page), so the screen won't reload itself.
-  const soundByTap = useRef(false);
-  // Until then, a countdown, intro, explainer or sound test is playing: no reload over it.
-  const busyUntil = useRef(0);
   // The host's "Intro" explainer: which step is up, and the start time last acted on (undefined until the first poll).
   const [explainer, setExplainer] = useState<ExplainerStep | null>(null);
   const explainerSeen = useRef<string | null | undefined>(undefined);
@@ -186,9 +176,7 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
       if (!context || muted.current) return;
       const { volume, url } = soundChoice.current;
       const play = (sound: AudioBuffer) => {
-        const length = playCustomSting(context, sound, { volume: volume / 100 });
-        // A long sound keeps the screen from reloading itself over its tail.
-        busyUntil.current = Math.max(busyUntil.current, Date.now() + (length + 0.5) * 1_000);
+        playCustomSting(context, sound, { volume: volume / 100 });
       };
       const ready = sounds.ready(url);
       if (ready && context.state === "running") {
@@ -212,7 +200,6 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
       explainerStartedAt = Date.now();
       explaining.current = true;
       syncScore();
-      busyUntil.current = Date.now() + EXPLAINER_MS + 1_000;
       setWipe((count) => count + 1);
       let delay = 0;
       for (const { step, ms } of EXPLAINER_STEPS) {
@@ -234,28 +221,9 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
     };
     // A poll lined up for the moment the next segment slot goes up, so it lands on time rather than up to a poll late.
     let switchTimer: ReturnType<typeof setTimeout> | undefined;
-    // Out of date: since when the screen has been quiet and unchanged, and when the page last answered a check.
-    let quiet: { signature: string; since: number } | null = null;
-    let pageReadyAt = 0;
-    let lastPageCheck = 0;
+    // Software availability is only a report to the host. This document never
+    // reloads itself: successful polls update its current content in place.
     let lastReport = 0;
-    let noStorage = false;
-    // Set once it has called reload(): the old page keeps polling until the new one arrives, but says and writes nothing more about its build.
-    let reloading = false;
-    // Just reloaded itself: pick up what was on screen before, so anything that went up during the reload is still new.
-    try {
-      const carried = JSON.parse(sessionStorage.getItem(CARRY_KEY) || "null");
-      sessionStorage.removeItem(CARRY_KEY);
-      if (carried && Date.now() - carried.at < 60_000) {
-        shown.current = carried.question ?? null;
-        performerSeen.current = carried.performer ?? null;
-        explainerSeen.current = carried.explainer ?? null;
-        messageSeen.current = Boolean(carried.message);
-        soundTestSeen.current = carried.soundTest ?? null;
-        menuSeen.current = typeof carried.menu === "string" ? carried.menu : undefined;
-        held.current = carried.held === true;
-      }
-    } catch { /* storage blocked or garbled: start fresh */ }
     // The Control Center's mirror is not the TV: it never reports, and leaves the TV's note alone.
     const framed = window.self !== window.top;
     /** Tell the site which build this screen runs, for the Control Center. */
@@ -304,7 +272,6 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         /** The countdown, then the sting and the drum roll: a new question arriving where the room can see it. */
         const arrive = () => {
           held.current = false;
-          busyUntil.current = Date.now() + countFrom * COUNTDOWN_STEP_MS + INTRO_MS + 1_000;
           setCountdown(countFrom || null);
           // Silent 3, 2, 1; the sting and the drum roll come in on the beat after "1".
           for (let n = countFrom - 1; n >= 1; n -= 1) {
@@ -352,7 +319,7 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         setPerformer(nextPerformer);
         const custom = nextMenu ? readCustomLook(data?.menuCustom) : null;
         const which = nextMenu ? (custom ? "custom" : "standard") : "off";
-        if (menuSeen.current !== undefined && which !== menuSeen.current) setWipe((count) => count + 1);
+        if (menuSeen.current !== undefined && (which === "off") !== (menuSeen.current === "off")) setWipe((count) => count + 1);
         menuSeen.current = which;
         // Keep the same object while nothing changed, so the board does not re-render every poll.
         setMenuCustom((current) => current && custom && JSON.stringify(current) === JSON.stringify(custom) ? current : custom);
@@ -385,49 +352,20 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
           const opening = soundTestSeen.current === undefined;
           soundTestSeen.current = soundTestAt;
           if (soundTestAt && !opening) {
-            busyUntil.current = Date.now() + 4_000;
             sting();
           }
         }
-        // The site was updated while this screen was open: its code is old, and new features would never show.
-        if (isNewerBuild(build, data?.build)) {
-          if (reloading) return;
+        // Keep the same page, audio context and fullscreen session across
+        // deployments. A newer software version is only an operator reminder;
+        // saved screen content continues updating through these same polls.
+        if (!framed && isNewerBuild(build, data?.build)) {
           const now = Date.now();
-          const signature = screenSignature(data);
-          if (!quietScreen(data)) quiet = null;
-          else if (quiet?.signature !== signature) quiet = { signature, since: now };
-          // Without storage there is no guard against reloading over and over: then it never reloads itself, and the Control Center says so.
-          let tried = noStorage;
-          try { tried ||= sessionStorage.getItem(RELOAD_KEY) === data.build; } catch { tried = noStorage = true; }
-          const fullscreen = Boolean(fullscreenElement());
-          const may = maySelfReload({ tried, fullscreen, soundByTap: soundByTap.current, busy: now < busyUntil.current, quietForMs: quiet ? now - quiet.since : 0 });
-          if (may && now - pageReadyAt < PAGE_READY_MS) {
-            // Reload at a moment the room won't notice, carrying what is up now so nothing that goes up meanwhile loses its intro.
-            try {
-              sessionStorage.setItem(RELOAD_KEY, data.build);
-              sessionStorage.setItem(CARRY_KEY, JSON.stringify({
-                at: now, question: shown.current ?? null, performer: performerSeen.current ?? null, explainer: explainerSeen.current ?? null,
-                message: messageSeen.current ?? false, soundTest: soundTestSeen.current ?? null, menu: menuSeen.current ?? null, held: held.current,
-              }));
-              reloading = true;
-              window.location.reload();
-              return;
-            } catch { noStorage = true; }
-          }
-          if (may && now - lastPageCheck > PAGE_READY_MS) {
-            // First make sure the page answers, so a wifi drop can't leave an error page up; the reload waits for a later poll.
-            lastPageCheck = now;
-            void fetchWithin(window.location.href, { cache: "no-store" }, POLL_TIMEOUT_MS, controller.signal)
-              .then(({ response }) => { if (response.ok) pageReadyAt = Date.now(); }, () => {});
-          }
-          // It won't reload itself: in full screen, sound that needed a tap, or already tried. The Control Center tells the host.
-          if (!framed && (tried || fullscreen || soundByTap.current) && now - lastReport > REPORT_EVERY_MS) {
+          if (now - lastReport > REPORT_EVERY_MS) {
             lastReport = now;
             report(build);
-            try { localStorage.setItem(REPORTED_KEY, "1"); } catch { /* the reminder fades from the Control Center on its own */ }
+            try { localStorage.setItem(REPORTED_KEY, "1"); } catch { /* the note expires on its own */ }
           }
         } else if (!framed && build && data?.build === build) {
-          quiet = null;
           // Up to date again after saying it was not: say so, and the Control Center's reminder goes away.
           let reported = false;
           try { reported = localStorage.getItem(REPORTED_KEY) === "1"; if (reported) localStorage.removeItem(REPORTED_KEY); } catch { /* nothing to clear */ }
@@ -491,22 +429,17 @@ export default function LiveDisplay({ showQr, space = "live", build = "" }: { sh
         preloadSounds.current();
       }
       const context = audio.current;
-      // Already on before this, a tap is not what started it: then the browser allows sound here by itself.
-      const wasRunning = context.state === "running";
       context.resume().then(
         () => {
           if (audio.current !== context) return;
           setSoundOn(context.state === "running");
           preloadSounds.current();
-          // Sound started only once someone touched the page: a reload could lose it, so the screen leaves reloading to the host.
-          if (soundNeededTap({ tapped, wasRunning, running: context.state === "running" })) soundByTap.current = true;
         },
         () => { if (audio.current === context) setSoundOn(false); },
       );
     };
     // Try at once: a browser set to allow autoplay here starts sound with no tap. A blocked one just waits for the first tap.
-    let tapped = false;
-    const tap = () => { tapped = true; unlock(); };
+    const tap = () => unlock();
     unlock();
     window.addEventListener("pointerdown", tap);
     window.addEventListener("keydown", tap);

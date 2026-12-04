@@ -129,12 +129,18 @@ both menus. Clicking the live preview while no menu is showing enlarges the
 current live screen.
 
 **Showtime countdown.** Open **Showtime countdown** beside the bartender controls,
-or inside the enlarged menu preview. Turn on **Show countdown on menus**, choose
+or inside the enlarged menu preview. Turn on **Show countdown on every menu**, choose
 the show date and time in New York / Eastern time, and **Save countdown**. Both
 menus count toward that same instant, including while menu sections rotate.
-The countdown is another block you can drag and resize. At zero it holds
+The countdown fits automatically into the same fixed footer on every full menu
+and rotating section page, with labeled **Hours**, **Minutes**, and **Seconds**.
+Its position is fixed so it stays readable with the rest of the menu. At zero it holds
 **00:00:00** and says **It’s showtime**. Turn it off to hide it while keeping the
 showtime for later; it starts switched off.
+
+Menu content and countdown settings update in place on the live screen and
+mirror, without page reloads. Software updates never force the live screen to
+reload during a show.
 
 **Show simulator.** `npm run build && npm run simulate` plays a whole show
 night on a stand-in copy of the site: the production build on a fake GitHub

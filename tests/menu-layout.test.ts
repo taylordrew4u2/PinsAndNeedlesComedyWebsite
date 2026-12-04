@@ -18,7 +18,7 @@ function inside(current: MenuBox) {
 test("the TV and editor share one board and a label for every editable region", () => {
   assert.equal(MENU_WIDTH / MENU_HEIGHT, 16 / 9);
   assert.equal(MENU_SCREEN_PADDING, 24);
-  assert.deepEqual(MENU_REGIONS, ["brand", "qr", "drinks", "bartender", "note", "marquee", "countdown"]);
+  assert.deepEqual(MENU_REGIONS, ["brand", "qr", "drinks", "bartender", "note", "marquee"]);
   assert.deepEqual(Object.keys(MENU_REGION_LABELS), [...MENU_REGIONS]);
 });
 
@@ -34,6 +34,20 @@ test("null and an empty layout explicitly reset the automatic arrangement", () =
   assert.deepEqual(validateMenuLayout(null), { layout: null });
   assert.deepEqual(validateMenuLayout({}), { layout: null });
   for (const raw of [null, undefined, {}, [], false, "default"]) assert.equal(readMenuLayout(raw), null);
+});
+
+test("retired countdown geometry is ignored without changing other placements", () => {
+  const saved = { brand: { ...box }, bartender: { ...box, x: 900 }, countdown: { ...box, x: 400 } };
+  const active = { brand: saved.brand, bartender: saved.bartender };
+  assert.deepEqual(readMenuLayout(saved), active);
+  assert.deepEqual(validateMenuLayout(saved), { layout: active });
+  assert.deepEqual(saved.countdown, { ...box, x: 400 });
+  for (const retired of [box, null, "old placement", { x: -9999 }]) {
+    assert.equal(readMenuLayout({ countdown: retired }), null);
+    assert.deepEqual(validateMenuLayout({ countdown: retired }), { layout: null });
+  }
+  assert.ok("error" in validateMenuLayout({ countdown: box, unexpected: box }));
+  assert.ok("error" in validateMenuLayout({ countdown: box, qr: { ...box, width: 0 } }));
 });
 
 test("a malformed save cannot silently clear or partially replace a saved layout", () => {

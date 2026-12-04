@@ -55,9 +55,9 @@ export default function MenuCountdownCard({ saved, live, busy, save, onPreview, 
       <form noValidate className="mt-3 space-y-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input id={`${idPrefix}-on`} type="checkbox" checked={on} onChange={(event) => setDraft((current) => ({ ...current, on: event.target.checked }))} className="h-5 w-5 shrink-0 accent-sky-300" />
-          Show countdown on menus
+          Show countdown on every menu
         </label>
-        <p id={`${idPrefix}-hint`} className="text-xs text-neutral-400">Set the showtime in New York / Eastern time. The countdown appears on both menus and stops at 00:00:00 with “It’s showtime”.</p>
+        <p id={`${idPrefix}-hint`} className="text-xs text-neutral-400">Set the showtime in New York / Eastern time. Hours, minutes and seconds stay fitted in the same footer on every menu and rotating section page. At 00:00:00 it says “It’s showtime”.</p>
         <div className="grid min-w-0 gap-3">
           <label className="min-w-0 text-xs text-neutral-300" htmlFor={`${idPrefix}-date`}>
             Show date (New York)
@@ -69,7 +69,7 @@ export default function MenuCountdownCard({ saved, live, busy, save, onPreview, 
           </label>
         </div>
         <p id={`${idPrefix}-problem`} className={`text-xs ${invalid ? "text-amber-200" : "text-neutral-400"}`}>
-          {invalid ? "Choose a valid show date and time before saving the countdown." : live ? "Save applies to the menu on screen now. You can move and resize the countdown in the enlarged preview." : "Save keeps this countdown ready for either menu. Move and resize it in the enlarged preview."}
+          {invalid ? "Choose a valid show date and time before saving the countdown." : live ? "Save updates the live countdown in place. Its fixed footer position fits automatically with the rest of the menu." : "Save keeps this countdown ready for every menu. Its fixed footer position fits automatically with the rest of the page."}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <SaveButton type="submit" label="Save countdown" dirty={dirty} memo={memo} fresh={fresh} busy={busy} blocked={invalid} tone="sky" />
