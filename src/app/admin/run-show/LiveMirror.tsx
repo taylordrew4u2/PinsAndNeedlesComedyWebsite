@@ -50,6 +50,18 @@ export default function LiveMirror({ onEditMenu, ready = true }: { onEditMenu?: 
     if (onEditMenu) onEditMenu(preview.current?.querySelector("iframe")?.contentDocument?.querySelector("[data-menu-page]")?.getAttribute("data-menu-page"));
     else setExpanded(true);
   };
+  const arrangeExpandedMenu = () => {
+    if (!onEditMenu) return;
+    // The enlarged copy turns its own pages. Arrange the page the host is
+    // looking at here, rather than a different page in the small mirror.
+    const pageKey = dialog.current?.querySelector("iframe")?.contentDocument?.querySelector("[data-menu-page]")?.getAttribute("data-menu-page");
+    dialog.current?.close();
+    setExpanded(false);
+    // The action in this dialog disappears during the handoff. Keep the
+    // persistent preview button as the editor's focus-return destination.
+    preview.current?.querySelector("button")?.focus({ preventScroll: true });
+    onEditMenu(pageKey);
+  };
   const cue = onEditMenu ? "Enlarge and arrange menu" : "Enlarge live preview";
 
   return (
@@ -69,10 +81,13 @@ export default function LiveMirror({ onEditMenu, ready = true }: { onEditMenu?: 
         {expanded ? <>
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 id="large-live-preview-title" className="text-base font-semibold">Live preview</h2>
-            <button type="button" onClick={() => setExpanded(false)} className="min-h-11 rounded-md border border-white/25 px-3 py-2 text-sm">Close preview</button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {onEditMenu ? <button type="button" onClick={arrangeExpandedMenu} className="min-h-11 rounded-md border border-sky-300 bg-sky-300/15 px-3 py-2 text-sm font-semibold text-sky-100">Arrange this menu</button> : null}
+              <button type="button" onClick={() => setExpanded(false)} className="min-h-11 rounded-md border border-white/25 px-3 py-2 text-sm">Close preview</button>
+            </div>
           </div>
           <div className="relative aspect-video overflow-hidden rounded-md bg-black"><MirrorFrame show title="Enlarged live screen" /></div>
-          <p className="mt-3 text-xs text-neutral-400">The live screen, at projector size. Show either drink menu to arrange its blocks here.</p>
+          <p className="mt-3 text-xs text-neutral-400">{onEditMenu ? "Choose Arrange this menu to move and resize the blocks in the menu shown here." : "The live screen, at projector size. When a drink menu is shown, you can arrange it here."}</p>
         </> : null}
       </dialog>
     </>
