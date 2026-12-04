@@ -126,7 +126,8 @@ Change the bartender's name and name color beside the live preview or inside
 the large editor. Pick a preset, use the color picker, or enter a hex color;
 the large menu previews the change before **Save bartender** applies it to
 both menus. Clicking the live preview while no menu is showing enlarges the
-current live screen.
+current live screen. If a menu appears while that preview is open, choose
+**Arrange this menu** to edit the menu page already in view.
 
 **Showtime countdown.** Open **Showtime countdown** beside the bartender controls,
 or inside the enlarged menu preview. Turn on **Show countdown on every menu**, choose
