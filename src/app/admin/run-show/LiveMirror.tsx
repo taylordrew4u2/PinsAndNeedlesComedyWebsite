@@ -24,7 +24,7 @@ const isSmall = (): boolean | null => window.matchMedia(SMALL).matches;
  * endpoint the projector does (half as often, to spare GitHub reads), so it
  * changes within a few seconds of the projector.
  */
-export default function LiveMirror({ version, onEditMenu, ready = true }: { version: number; onEditMenu?: (pageKey?: string | null) => void; ready?: boolean }) {
+export default function LiveMirror({ onEditMenu, ready = true }: { onEditMenu?: (pageKey?: string | null) => void; ready?: boolean }) {
   const preview = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -55,7 +55,7 @@ export default function LiveMirror({ version, onEditMenu, ready = true }: { vers
   return (
     <>
       <div ref={preview} className="relative aspect-video w-full overflow-hidden rounded-lg border border-white/20 bg-black">
-        <MirrorFrame version={version} show={Boolean(show)} title="Live screen mirror" />
+        <MirrorFrame show={Boolean(show)} title="Live screen mirror" />
         <button type="button" aria-label={cue} disabled={!ready} onClick={enlarge} className="group absolute inset-0 z-10 cursor-zoom-in rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-wait">
           {show === false ? (
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-neutral-300">
@@ -71,7 +71,7 @@ export default function LiveMirror({ version, onEditMenu, ready = true }: { vers
             <h2 id="large-live-preview-title" className="text-base font-semibold">Live preview</h2>
             <button type="button" onClick={() => setExpanded(false)} className="min-h-11 rounded-md border border-white/25 px-3 py-2 text-sm">Close preview</button>
           </div>
-          <div className="relative aspect-video overflow-hidden rounded-md bg-black"><MirrorFrame version={version} show title="Enlarged live screen" /></div>
+          <div className="relative aspect-video overflow-hidden rounded-md bg-black"><MirrorFrame show title="Enlarged live screen" /></div>
           <p className="mt-3 text-xs text-neutral-400">The live screen, at projector size. Show either drink menu to arrange its blocks here.</p>
         </> : null}
       </dialog>
@@ -80,7 +80,7 @@ export default function LiveMirror({ version, onEditMenu, ready = true }: { vers
 }
 
 /** Every size of preview uses a projector-sized page, scaled as one piece. */
-function MirrorFrame({ version, show, title }: { version: number; show: boolean; title: string }) {
+function MirrorFrame({ show, title }: { show: boolean; title: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0);
   useEffect(() => {
@@ -92,7 +92,6 @@ function MirrorFrame({ version, show, title }: { version: number; show: boolean;
   }, []);
   return <div ref={box} className="absolute inset-0">
       {show ? <iframe
-        key={version}
         src="/bad-decisions/live"
         title={title}
         aria-hidden="true"

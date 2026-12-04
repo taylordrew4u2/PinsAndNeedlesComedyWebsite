@@ -49,7 +49,6 @@ const hiddenReason: Record<MenuRegion, string> = {
   bartender: "Add a name in Bartender.",
   note: "Add a service note in Daytime menu.",
   marquee: "Enable the marquee and add its text.",
-  countdown: "Enable Showtime countdown and set a show date and time.",
 };
 
 /** Compare partial layouts in board order, regardless of the order they were edited. */
@@ -257,7 +256,7 @@ export default function MenuLayoutCard({ saved, view, screen, drinks, pageLive, 
               <button type="button" onClick={() => setSelected(null)} className="ml-3 min-h-11 text-xs text-neutral-300 underline">Clear selection</button>
             </div>
           ) : <p className="text-xs text-neutral-400">Choose a visible block above or in the preview. The list also lets you reach overlapping blocks.</p>}
-          {MENU_REGIONS.some((region) => !natural[region]) ? <p className="text-xs text-neutral-500">Hidden blocks stay off. Enable a QR in Show QR or Daytime menu, add a Bartender, or add a note or marquee in its card, or enable Showtime countdown here.</p> : null}
+          {MENU_REGIONS.some((region) => !natural[region]) ? <p className="text-xs text-neutral-500">Hidden blocks stay off. Enable a QR in Show QR or Daytime menu, add a Bartender, or add a note or marquee in its card.</p> : null}
         </div>
       </div>
       <div className="sticky bottom-0 z-20 flex flex-wrap items-center gap-2 border-t border-white/10 bg-neutral-900/95 py-3 backdrop-blur">

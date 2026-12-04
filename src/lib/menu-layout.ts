@@ -3,7 +3,7 @@ export const MENU_WIDTH = 1920;
 export const MENU_HEIGHT = 1080;
 export const MENU_SCREEN_PADDING = 24;
 
-export const MENU_REGIONS = ["brand", "qr", "drinks", "bartender", "note", "marquee", "countdown"] as const;
+export const MENU_REGIONS = ["brand", "qr", "drinks", "bartender", "note", "marquee"] as const;
 export type MenuRegion = typeof MENU_REGIONS[number];
 export type MenuBox = { x: number; y: number; width: number; height: number };
 /** Missing regions keep their automatic positions. Null resets the whole board. */
@@ -17,7 +17,6 @@ export const MENU_REGION_LABELS: Record<MenuRegion, string> = {
   bartender: "Bartender",
   note: "Service note",
   marquee: "Marquee",
-  countdown: "Showtime countdown",
 };
 
 const MIN_WIDTH = 80;
@@ -65,7 +64,9 @@ export function renderedMenuBox(natural: MenuBox, target?: MenuBox): MenuBox {
 export function validateMenuLayout(raw: unknown): MenuLayoutValidation {
   if (raw === null) return { layout: null };
   if (!record(raw)) return { error: "Invalid menu layout. Choose positions or reset the layout." };
-  if (Object.keys(raw).some((key) => !regionSet.has(key))) return { error: "Invalid menu layout region." };
+  // Older editors can still submit the countdown's former draggable box.
+  // It now belongs to the fixed footer; ignore only that retired key.
+  if (Object.keys(raw).some((key) => !regionSet.has(key) && key !== "countdown")) return { error: "Invalid menu layout region." };
   const layout: MenuLayout = {};
   for (const region of MENU_REGIONS) {
     if (!Object.hasOwn(raw, region)) continue;

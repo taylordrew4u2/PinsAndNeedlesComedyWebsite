@@ -62,7 +62,7 @@ type State = {
   screen?: ScreenSettings;
   /** The host's own message for the live screen, up or saved for later. */
   message?: ScreenMessage;
-  /** The TV said it runs an older version of the site and could not reload itself; null when it is up to date. */
+  /** The TV reported that newer screen software is available; saved content still updates live. */
   staleScreen?: { at: string } | null;
   /** The host pressed "Close questions now" and it still holds. */
   manualClosed: boolean;
@@ -151,7 +151,6 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   const [authLost, setAuthLost] = useState(false);
   // The site was updated while this page was open; it says so rather than reloading over unsaved typing.
   const [updated, setUpdated] = useState(false);
-  const [mirrorVersion, setMirrorVersion] = useState(0);
   const menuEditor = useRef<MenuLayoutHandle>(null);
   // Ids that arrived while this page was open and have not been looked at yet.
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
@@ -776,13 +775,13 @@ export default function ControlCenter({ build = "", producer = false }: { build?
 
         {updated ? (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sky-400/60 bg-sky-950/40 px-4 py-2 text-sm text-sky-100">
-            <span>The site was just updated. Reload this page to get the newest Control Center (save anything you are typing first). The live screen updates itself when it can; if it can&rsquo;t, a note here says so.</span>
-            <button type="button" onClick={() => window.location.reload()} className="rounded-md bg-sky-300 px-3 py-1.5 font-semibold text-black">Reload</button>
+            <span>A newer Control Center is available. Saved content keeps updating live, and this page keeps your unsaved edits.</span>
+            <a href="/admin/run-show" target="_blank" rel="noopener noreferrer" className="rounded-md bg-sky-300 px-3 py-1.5 font-semibold text-black">Open latest Control Center</a>
           </div>
         ) : null}
         {state?.staleScreen ? (
           <div role="status" className="mb-4 rounded-lg border border-amber-300/60 bg-amber-950/40 px-4 py-2 text-sm text-amber-100">
-            The live screen (the TV) is running an older version of the site, so new features may not show. It couldn&rsquo;t update itself without interrupting the room (full screen, sound that needed a tap, or a reload that didn&rsquo;t take). Between sets, on the TV laptop press <kbd className="rounded border border-amber-200/40 px-1">F5</kbd> (<kbd className="rounded border border-amber-200/40 px-1">⌘R</kbd> on a Mac), then <kbd className="rounded border border-amber-200/40 px-1">F</kbd> for full screen and click once for sound.
+            Newer screen software is available. The TV keeps its current page, sound and full screen while saved content updates live. When you&rsquo;re ready to use newly added screen features, open a new live screen from the TV laptop.
           </div>
         ) : null}
         {/* Pinned to the window rather than the page, so a press far down (a drink list or settings save) still shows what happened. */}
@@ -848,7 +847,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                 })}
               </div>
             </div>
-            <LiveMirror version={mirrorVersion} ready={Boolean(state)} onEditMenu={state?.menu ? (pageKey) => {
+            <LiveMirror ready={Boolean(state)} onEditMenu={state?.menu ? (pageKey) => {
               const page = state.menuStyle === "custom" && pageKey && pageKey !== "full"
                 ? menuPages(boardDrinks(state.drinks, state.menuSamePriceLine)).find((entry) => entry.key === pageKey)
                 : undefined;
@@ -856,7 +855,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
             } : undefined} />
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
               <span>Click or tap the preview to enlarge it.{state?.menu ? " Drag and resize the menu blocks in the larger view." : " It shows exactly what is on the projector."}</span>
-              <button type="button" onClick={() => setMirrorVersion((value) => value + 1)} className="min-h-11 underline sm:min-h-0">Reload mirror</button>
+              <span>Saved changes appear here automatically.</span>
             </div>
             <MessageCard
               message={screenMessage}
@@ -1211,7 +1210,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
                   <li><strong>Chrome:</strong> Chrome has no autoplay setting. Quit Chrome fully, then start it with autoplay allowed. Mac: run <code className="rounded bg-white/10 px-1">open -a &quot;Google Chrome&quot; --args --autoplay-policy=no-user-gesture-required</code> in Terminal. Windows: add <code className="rounded bg-white/10 px-1">--autoplay-policy=no-user-gesture-required</code> to the end of the Chrome shortcut’s Target. Or use the every-show click above.</li>
                   <li><strong>iPad or iPhone:</strong> there is no setting. Tap the screen once before the show, and keep the screen from locking.</li>
                 </ul>
-                <p>If the red button is still there after reloading, the setting didn’t take: just click the screen once.</p>
+                <p>If the red button is still there, click the live screen once to enable sound.</p>
               </div>
             </details>
 
