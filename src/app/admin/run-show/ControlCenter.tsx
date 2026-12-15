@@ -562,8 +562,9 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   const saveLineup = async (input: LineupInput, optimistic: Lineup, options?: { quiet?: boolean }) => {
     setState((current) => current ? { ...current, lineup: optimistic } : current);
     for (const entry of input) for (const id of entry.slots) if (id) forget(id);
-    // The cards this lineup was made from: one added since (from the website, or on another device) stays where it is.
-    const seen = state ? { seen: state.lineup.performers.map((performer) => performer.id) } : {};
+    // The cards this lineup was made from, with the names they showed: a card added since (from the website, or on
+    // another device) stays where it is, and a name changed since that the host left alone keeps its new spelling.
+    const seen = state ? { seen: state.lineup.performers.map(({ id, name }) => ({ id, name })) } : {};
     const ok = await change(API, { lineup: input, ...seen }, takeLineup, "Could not save the lineup.", options);
     // Saved or not, the waiting list catches up with what moved in or out of the cards.
     await refresh();

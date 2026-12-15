@@ -1,5 +1,5 @@
 import { nyInstant, nyToday } from "./shows.ts";
-import { LISTED_NAMES_MAX, MAX_PERFORMERS, cleanPerformerName, emptySlots, type Lineup, type ListedLink, type Performer } from "./segment.ts";
+import { LISTED_NAMES_MAX, LISTED_SETS_MAX, MAX_PERFORMERS, cleanPerformerName, emptySlots, type Lineup, type ListedLink, type Performer } from "./segment.ts";
 import type { Show, WeeklyPage } from "./types.ts";
 
 /**
@@ -29,7 +29,7 @@ export function nameKey(name: string): string {
 /** A comic's set, whatever else the role says ("Comedian & host" is still a comic). */
 const COMIC_ROLE = /comed|comic|stand\s*-?\s*up|headlin|opener|opening act|closer|roast|improv|storytell/i;
 /** Roles on a bill that are not a set: the host runs the show, and artists, vendors and music are not doing one. */
-const NO_SET_ROLE = /host|emcee|\bm\.?\s?c\b|produc|tattoo|artist|vendor|merch|\bdj\b|music|\bband\b|singer|sound|photo|video|bartend|sponsor|staff|crew/i;
+const NO_SET_ROLE = /host|emcee|\bm\.?\s?c\b|produc|tattoo|pierc|artist|vendor|merch|\bdj\b|music|\bband\b|singer|sound|photo|video|bartend|sponsor|staff|crew/i;
 
 /**
  * Whether someone on the bill gets a set. A comic's role always does. Any
@@ -111,32 +111,79 @@ export function showStart(shows: Show[], weekly: Weekly & Pick<WeeklyPage, "star
   return Number.isNaN(next.getTime()) ? null : nyInstant(next.toISOString().slice(0, 10), time);
 }
 
-/** A set started this long before the listed start is the screen being tried out, not the show. */
-const EARLIEST_SET_MS = 30 * 60_000;
-/** This long after the listed start, the show is over even if no set was timed. */
-const SHOW_OVER_AFTER_MS = 2 * 60 * 60_000;
+/** A set started more than this before the listed start is the screen being tried out, not the show. */
+const EARLIEST_SET_MS = 10 * 60_000;
+/** A set stopped sooner than this (or its own length, if shorter) was the screen being tried out, not a set. */
+const SHORTEST_SET_MS = 2 * 60_000;
+/** This long after the listed start, the show is on or over even if no set was timed (questions put up by hand). */
+const SHOW_OVER_AFTER_MS = 90 * 60_000;
+
+/** When a card's last set started, if it has run long enough by `now` to be a set rather than a try-out. */
+function setStart(performer: Performer, lineup: Lineup, now: number): number | null {
+  const at = performer.startedAt ? Date.parse(performer.startedAt) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const full = (performer.ranWith ?? performer.timing ?? lineup.timing).setMs;
+  const stopped = performer.stoppedAt ? Date.parse(performer.stoppedAt) : NaN;
+  const end = Math.min(Number.isFinite(stopped) ? stopped : at + full, now);
+  return end - at >= Math.min(SHORTEST_SET_MS, full) ? at : null;
+}
 
 /**
  * Whether tonight's show is on or over, for "Start a fresh show": then the
  * record of the website's bill stays, so the lineup does not fill straight
  * back up with the performers who just went on. Until then (last week's cards
- * left over, a late start, a set tried out early on the screen) it goes, and
- * tonight's performers come back in. A set timed tonight says the show is on;
- * failing that, the clock does, long after the listed start.
+ * left over, a late start, a set tried out on the screen) it goes, and
+ * tonight's performers come back in. A set run tonight says the show is on:
+ * one on a card, or one remembered in the record after its card went (see
+ * rememberSets). Only a set from shortly before the listed start on counts,
+ * and only one that ran long enough to be a set. Failing that, the clock
+ * does, well after the listed start.
  */
 export function showUnderway(lineup: Lineup, start: Date | null, date: string, now: number): boolean {
   const from = start ? start.getTime() - EARLIEST_SET_MS : -Infinity;
-  const timed = lineup.performers.some((performer) => {
-    const at = performer.startedAt ? Date.parse(performer.startedAt) : NaN;
-    return Number.isFinite(at) && at >= from && showNight(new Date(at)) === date;
+  const counts = (at: number | null) => at !== null && Number.isFinite(at) && at >= from && showNight(new Date(at)) === date;
+  if (lineup.performers.some((performer) => counts(setStart(performer, lineup, now)))) return true;
+  if (lineup.listed?.date === date && (lineup.listed.sets ?? []).some((at) => counts(Date.parse(at)))) return true;
+  return Boolean(start && now >= start.getTime() + SHOW_OVER_AFTER_MS);
+}
+
+/**
+ * `after` with the sets that ran tonight on cards it no longer has written
+ * into tonight's record, so a show cleared card by card ("Clear finished
+ * cards", a card removed, a fresh show pressed a second time) still counts
+ * as on at the next fresh show. Unchanged when no such card went.
+ */
+export function rememberSets(before: Lineup, after: Lineup, date: string, now: number): Lineup {
+  const record = after.listed;
+  if (!record || record.date !== date) return after;
+  const still = new Set(after.performers.map((performer) => performer.id));
+  const sets = before.performers.flatMap((performer) => {
+    const at = still.has(performer.id) ? null : setStart(performer, before, now);
+    return at !== null && performer.startedAt && showNight(new Date(at)) === date ? [performer.startedAt] : [];
   });
-  return timed || Boolean(start && now >= start.getTime() + SHOW_OVER_AFTER_MS);
+  if (!sets.length) return after;
+  return { ...after, listed: { ...record, sets: [...(record.sets ?? []), ...sets].slice(-LISTED_SETS_MAX) } };
 }
 
 /** Whether a card is one of tonight's: not run yet, or run tonight. A card whose set ran on an earlier night is left over. */
 function tonights(performer: Performer, date: string): boolean {
   const at = performer.startedAt ? Date.parse(performer.startedAt) : NaN;
   return !Number.isFinite(at) || showNight(new Date(at)) >= date;
+}
+
+/**
+ * A card the website check makes: its id is the same for one name on one
+ * night, whichever device's check makes it, so two checks at once (two
+ * devices opening the Control Center together) make the same cards rather
+ * than one set each. `attempt` steps past an id already taken.
+ */
+export function listedCardId(date: string, key: string, attempt = 0): string {
+  let hash = 0x811c9dc5;
+  for (const char of `${date}|${key}`) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `web-${date.replace(/-/g, "")}-${hash.toString(36)}${attempt ? `-${attempt}` : ""}`;
 }
 
 /**
@@ -150,18 +197,24 @@ function tonights(performer: Performer, date: string): boolean {
  *
  * A person the website renames after they came in (a typo fixed on the bill)
  * has their card renamed to match, unless the host has renamed or removed it
- * since. `changed` says whether there is anything to save.
+ * since; when another of tonight's cards has the new name already, that card
+ * is theirs from then on. A website id under two names tonight (a show copied
+ * with its ids, a row typed over) names no one person: those names come in by
+ * name alone. `changed` says whether there is anything to save.
  */
 export function addListed(
   lineup: Lineup,
   listed: (string | ListedName)[],
   date: string,
-  makeId: (n: number) => string
+  makeId: (attempt: number, key: string) => string = (attempt, key) => listedCardId(date, key, attempt)
 ): { lineup: Lineup; added: string[]; renamed: [string, string][]; changed: boolean } {
-  const entries = listed
+  const given = listed
     .map((entry) => (typeof entry === "string" ? { name: entry, key: nameKey(entry), ref: "" } : entry))
     .filter((entry) => entry.key);
-  if (!entries.length) return { lineup, added: [], renamed: [], changed: false };
+  if (!given.length) return { lineup, added: [], renamed: [], changed: false };
+  const keysOf = new Map<string, Set<string>>();
+  for (const { key, ref } of given) if (ref) keysOf.set(ref, (keysOf.get(ref) ?? new Set<string>()).add(key));
+  const entries = given.map((entry) => (entry.ref && (keysOf.get(entry.ref)?.size ?? 0) > 1 ? { ...entry, ref: "" } : entry));
   const sameNight = lineup.listed?.date === date;
   const before = sameNight ? lineup.listed : undefined;
   const recorded = [...(before?.names ?? [])];
@@ -180,18 +233,24 @@ export function addListed(
   const cards: Performer[] = [];
   const added: string[] = [];
   const renamed: [string, string][] = [];
-  let n = 0;
   for (const { name, key, ref } of entries) {
     const link = ref ? links.get(ref) : undefined;
     if (link && link.key !== key) {
-      // Renamed on the website since it came in. Its card follows, unless the host renamed or removed
-      // it since, or another of tonight's cards has the new name already.
-      const at = performers.findIndex((performer) => performer.id === link.card);
+      // Renamed on the website since it came in. Its card (or, that gone, tonight's card with the old name)
+      // follows, unless the host renamed or removed it since.
+      const cardId = performers.some((performer) => performer.id === link.card) ? link.card : onCards.get(link.key);
+      const at = cardId ? performers.findIndex((performer) => performer.id === cardId) : -1;
       const card = at >= 0 ? performers[at] : null;
-      if (card && nameKey(card.name) === link.key && !onCards.has(key)) {
+      const named = onCards.get(key);
+      if (named) {
+        // Another of tonight's cards has the new name already: that card is theirs now (two names swapped on the bill).
+        link.card = named;
+      } else if (card && nameKey(card.name) === link.key) {
         performers = performers.map((performer, i) => (i === at ? { ...performer, name } : performer));
         renamed.push([card.name, name]);
+        if (onCards.get(link.key) === card.id) onCards.delete(link.key);
         onCards.set(key, card.id);
+        link.card = card.id;
       }
       link.key = key;
       linksChanged = true;
@@ -213,8 +272,9 @@ export function addListed(
     let cardId = onCards.get(key);
     if (!cardId) {
       if (cards.length >= room) continue;
-      let id = makeId(n++);
-      while (ids.has(id)) id = makeId(n++);
+      let attempt = 0;
+      let id = makeId(attempt, key);
+      while (ids.has(id)) id = makeId(++attempt, key);
       ids.add(id);
       cards.push({ id, name, slots: emptySlots(lineup.timing.questions), timing: null, startedAt: null, stoppedAt: null, ranWith: null });
       added.push(name);
@@ -236,7 +296,12 @@ export function addListed(
     lineup: {
       ...lineup,
       performers: [...performers, ...cards],
-      listed: kept.length ? { date, names: recorded.slice(-LISTED_NAMES_MAX), links: kept } : { date, names: recorded.slice(-LISTED_NAMES_MAX) },
+      listed: {
+        date,
+        names: recorded.slice(-LISTED_NAMES_MAX),
+        ...(kept.length ? { links: kept } : {}),
+        ...(before?.sets?.length ? { sets: before.sets } : {}),
+      },
     },
     added,
     renamed,
