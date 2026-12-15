@@ -133,13 +133,15 @@ function setStart(performer: Performer, lineup: Lineup, now: number): number | n
  * record of the website's bill stays, so the lineup does not fill straight
  * back up with the performers who just went on. Until then (last week's cards
  * left over, a late start, a set tried out on the screen) it goes, and
- * tonight's performers come back in. A set run tonight says the show is on:
- * one on a card, or one remembered in the record after its card went (see
- * rememberSets). Only a set from shortly before the listed start on counts,
- * and only one that ran long enough to be a set. Failing that, the clock
- * does, well after the listed start.
+ * tonight's performers come back in. Before the listed start the show is
+ * not on, whatever was tried on the screen. After it, a set run tonight says
+ * it is: one on a card, or one remembered in the record after its card went
+ * (see rememberSets). Only a set from shortly before the listed start on
+ * counts, and only one that ran long enough to be a set. Failing that, the
+ * clock does, well after the listed start.
  */
 export function showUnderway(lineup: Lineup, start: Date | null, date: string, now: number): boolean {
+  if (start && now < start.getTime()) return false;
   const from = start ? start.getTime() - EARLIEST_SET_MS : -Infinity;
   const counts = (at: number | null) => at !== null && Number.isFinite(at) && at >= from && showNight(new Date(at)) === date;
   if (lineup.performers.some((performer) => counts(setStart(performer, lineup, now)))) return true;
@@ -197,10 +199,13 @@ export function listedCardId(date: string, key: string, attempt = 0): string {
  *
  * A person the website renames after they came in (a typo fixed on the bill)
  * has their card renamed to match, unless the host has renamed or removed it
- * since; when another of tonight's cards has the new name already, that card
- * is theirs from then on. A website id under two names tonight (a show copied
- * with its ids, a row typed over) names no one person: those names come in by
- * name alone. `changed` says whether there is anything to save.
+ * since. Cards go by name, though, since their questions are for that person:
+ * when another of tonight's cards has the new name already, that card is
+ * theirs from then on (two rows swapped), and when the old name is still on
+ * the bill in another row, this row is someone else now and comes in as new.
+ * A website id under two names tonight (a show copied with its ids, a row
+ * typed over) names no one person: those names come in by name alone.
+ * `changed` says whether there is anything to save.
  */
 export function addListed(
   lineup: Lineup,
@@ -233,32 +238,40 @@ export function addListed(
   const cards: Performer[] = [];
   const added: string[] = [];
   const renamed: [string, string][] = [];
+  const listedKeys = new Set(entries.map((entry) => entry.key));
   for (const { name, key, ref } of entries) {
-    const link = ref ? links.get(ref) : undefined;
+    let link = ref ? links.get(ref) : undefined;
     if (link && link.key !== key) {
-      // Renamed on the website since it came in. Its card (or, that gone, tonight's card with the old name)
-      // follows, unless the host renamed or removed it since.
-      const cardId = performers.some((performer) => performer.id === link.card) ? link.card : onCards.get(link.key);
-      const at = cardId ? performers.findIndex((performer) => performer.id === cardId) : -1;
-      const card = at >= 0 ? performers[at] : null;
+      // The website has another name under this id than the one that came in.
+      const was = link;
       const named = onCards.get(key);
-      if (named) {
-        // Another of tonight's cards has the new name already: that card is theirs now (two names swapped on the bill).
-        link.card = named;
-      } else if (card && nameKey(card.name) === link.key) {
-        performers = performers.map((performer, i) => (i === at ? { ...performer, name } : performer));
-        renamed.push([card.name, name]);
-        if (onCards.get(link.key) === card.id) onCards.delete(link.key);
-        onCards.set(key, card.id);
-        link.card = card.id;
-      }
-      link.key = key;
       linksChanged = true;
-      if (!handled.has(key)) {
-        handled.add(key);
-        recorded.push(key);
+      if (!named && listedKeys.has(was.key)) {
+        // The old name is still on tonight's bill in another row: this row is someone else now, and comes in as new.
+        links.delete(ref);
+        link = undefined;
+      } else {
+        // Its card: the one it came in as or, that gone, tonight's card with the old name.
+        const cardId = performers.some((performer) => performer.id === was.card) ? was.card : onCards.get(was.key);
+        const card = cardId ? performers.find((performer) => performer.id === cardId) : undefined;
+        if (named) {
+          // Another of tonight's cards has the new name already: that card is theirs from now on.
+          was.card = named;
+        } else if (card && nameKey(card.name) === was.key) {
+          // Corrected on the website: its card follows, unless the host renamed or removed it since.
+          performers = performers.map((performer) => (performer.id === card.id ? { ...performer, name } : performer));
+          renamed.push([card.name, name]);
+          if (onCards.get(was.key) === card.id) onCards.delete(was.key);
+          onCards.set(key, card.id);
+          was.card = card.id;
+        }
+        was.key = key;
+        if (!handled.has(key)) {
+          handled.add(key);
+          recorded.push(key);
+        }
+        continue;
       }
-      continue;
     }
     if (handled.has(key)) {
       // Dealt with before the website's ids were kept: its card, if it has one, follows from now on.

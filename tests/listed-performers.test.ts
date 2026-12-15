@@ -224,9 +224,14 @@ test("showUnderway: a set run tonight, or the clock well after the start, says t
   assert.equal(showUnderway(ran("2026-12-04T01:40:00.000Z"), start, "2026-12-03", at("2026-12-04T01:58:00.000Z")), false);
   // Tried out just before the start and stopped a minute in: not a set.
   assert.equal(showUnderway(ran("2026-12-04T01:55:00.000Z", "2026-12-04T01:56:00.000Z"), start, "2026-12-03", at("2026-12-04T01:57:00.000Z")), false);
-  // A set from ten minutes before the start on, once it has run two minutes: the show is on.
-  assert.equal(showUnderway(ran("2026-12-04T01:52:00.000Z"), start, "2026-12-03", at("2026-12-04T01:53:00.000Z")), false);
-  assert.equal(showUnderway(ran("2026-12-04T01:52:00.000Z"), start, "2026-12-03", at("2026-12-04T01:55:00.000Z")), true);
+  // Before the listed start the show is not on, even with a set running since ten to.
+  assert.equal(showUnderway(ran("2026-12-04T01:52:00.000Z"), start, "2026-12-03", at("2026-12-04T01:59:00.000Z")), false);
+  // From the start, a set begun up to ten minutes early counts once it has run two minutes.
+  assert.equal(showUnderway(ran("2026-12-04T01:52:00.000Z"), start, "2026-12-03", at("2026-12-04T02:00:00.000Z")), true);
+  assert.equal(showUnderway(ran("2026-12-04T02:01:00.000Z"), start, "2026-12-03", at("2026-12-04T02:02:00.000Z")), false);
+  assert.equal(showUnderway(ran("2026-12-04T02:01:00.000Z"), start, "2026-12-03", at("2026-12-04T02:03:00.000Z")), true);
+  // Started by mistake and stopped twenty seconds in: not a set, even later.
+  assert.equal(showUnderway(ran("2026-12-04T02:01:00.000Z", "2026-12-04T02:01:20.000Z"), start, "2026-12-03", at("2026-12-04T02:30:00.000Z")), false);
   assert.equal(showUnderway(ran("2026-12-04T02:15:00.000Z", "2026-12-04T02:20:00.000Z"), start, "2026-12-03", at("2026-12-04T05:00:00.000Z")), true);
   // Nothing timed (the questions put up by hand), but ninety minutes past the start: the show is on or over.
   assert.equal(showUnderway(empty, start, "2026-12-03", at("2026-12-04T03:29:00.000Z")), false);
@@ -278,10 +283,11 @@ test("a fresh show before the show brings the bill back, a try-out on the screen
   const bill = [named("Ann", "a-1"), named("Bob", "a-2")];
   let lineup = addListed(empty, bill, date).lineup;
   // At 20:55 Ann's card is started to test the screen and stopped a minute later.
-  lineup = startPerformer(lineup, lineup.performers[0].id, at("2026-12-04T01:55:00.000Z")) ?? lineup;
-  lineup = stopAll(lineup, at("2026-12-04T01:56:00.000Z"));
+  const tried = stopAll(startPerformer(lineup, lineup.performers[0].id, at("2026-12-04T01:55:00.000Z")) ?? lineup, at("2026-12-04T01:56:00.000Z"));
   const clearedAt = at("2026-12-04T01:57:00.000Z");
-  assert.equal(rememberSets(lineup, clearFinished(lineup, clearedAt), date, clearedAt).listed?.sets, undefined, "a try-out is not remembered as a set");
+  assert.equal(rememberSets(tried, clearFinished(tried, clearedAt), date, clearedAt).listed?.sets, undefined, "a try-out is not remembered as a set");
+  // Left running four minutes instead, it is still a try-out while the listed start is ahead.
+  lineup = stopAll(startPerformer(lineup, lineup.performers[0].id, at("2026-12-04T01:53:00.000Z")) ?? lineup, at("2026-12-04T01:57:00.000Z"));
   const now = at("2026-12-04T01:58:00.000Z");
   assert.equal(showUnderway(lineup, start, date, now), false);
   const fresh = rememberSets(lineup, freshLineup(lineup, showUnderway(lineup, start, date, now)), date, now);
@@ -396,4 +402,15 @@ test("addListed: two names swapped on the website leave the cards as they are an
   // A later fix on the website renames the right card.
   const fixed = addListed(swapped.lineup, [named("Alexander Kim", "act-1"), named("Sam Rivera", "act-2")], "2026-12-03", ids);
   assert.deepEqual(fixed.renamed, [["Alex Kim", "Alexander Kim"]]);
+  // Rows typed over: Alex moved up into Sam's row and Pat took Alex's. Alex keeps their card, Pat comes in as new.
+  const typedOver = [named("Alex Kim", "act-1"), named("Pat Lee", "act-2")];
+  const moved = addListed(first, typedOver, "2026-12-03", ids);
+  assert.deepEqual([moved.added, moved.renamed], [["Pat Lee"], []]);
+  assert.deepEqual(moved.lineup.performers.map((p) => [p.id, p.name]), [["web-t-0", "Sam Rivera"], ["web-t-1", "Alex Kim"], ["web-t-2", "Pat Lee"]]);
+  assert.deepEqual(moved.lineup.listed?.links, [{ ref: "act-1", card: "web-t-1", key: "alex kim" }, { ref: "act-2", card: "web-t-2", key: "pat lee" }]);
+  assert.equal(addListed(moved.lineup, typedOver, "2026-12-03", ids).changed, false);
+  // The same with the rows the other way round on the bill.
+  const reversed = addListed(first, [named("Pat Lee", "act-2"), named("Alex Kim", "act-1")], "2026-12-03", ids);
+  assert.deepEqual([reversed.added, reversed.renamed], [["Pat Lee"], []]);
+  assert.deepEqual(reversed.lineup.performers.map((p) => p.name), ["Sam Rivera", "Alex Kim", "Pat Lee"]);
 });
