@@ -1,8 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { sanitizeSubmission, submissionWindow } from "@/lib/decisions";
+import { sanitizeSubmission, sentBeforeOpen, submissionWindow } from "@/lib/decisions";
 import { looseText, readInbound, senderAllowed } from "@/lib/inbound";
-import { messageFromForward, textFromMime } from "@/lib/inbox";
+import { mailDate, messageFromForward, textFromMime } from "@/lib/inbox";
 import { getContent } from "@/lib/store";
 import { addSubmission } from "@/lib/submissions";
 import { Throttle, clientAddress } from "@/lib/throttle";
@@ -123,6 +123,11 @@ export async function POST(request: Request) {
   // textFromMime returns anything that was never MIME untouched, so a raw
   // forward and a one-line post both come out as the words somebody typed.
   const body = delivered.body.trim() || looseText(payload);
+  // Sent before tonight's window opened: an earlier night's text the relay is posting again (Gmail keeps a
+  // number's texts in one conversation), or one sent between shows. Not tonight's question.
+  if (sentBeforeOpen(weekly, gate, mailDate(body))) {
+    return NextResponse.json({ ok: true, accepted: false, reason: "early" });
+  }
   const decision = messageFromForward(textFromMime(body));
   const clean = sanitizeSubmission({ decision });
   if (!clean) {

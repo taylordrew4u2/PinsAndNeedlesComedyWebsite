@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FORWARDING_GRACE_MS, HOST_CLOSED_TEXT, closeQuestions, closedByHost, closedMessage, sentBeforeClose, submissionWindow, textIntake, windowFor } from "../src/lib/decisions.ts";
+import { FORWARDING_GRACE_MS, HOST_CLOSED_TEXT, closeQuestions, closedByHost, closedMessage, sentBeforeClose, sentBeforeOpen, submissionWindow, textIntake, windowFor } from "../src/lib/decisions.ts";
 import type { WeeklyPage } from "../src/lib/types.ts";
 
 // Only the fields the window reads: a Thursday 9 PM show, open from 8 PM to 1 AM.
@@ -138,4 +138,26 @@ test("with no way to tell when a text came in, it is kept rather than lost", () 
   for (const closedAt of [undefined, "", "soon"]) {
     assert.equal(sentBeforeClose({ closedAt }, new Date("2026-09-04T03:00:00Z")), true, String(closedAt));
   }
+});
+
+test("texts sent before tonight's window opened are not tonight's questions", () => {
+  // Open from 8 PM: the gate as the mailbox and the relay see it mid-show.
+  const gate = submissionWindow(weekly, [], MID_SHOW);
+  const opened = Date.parse(gate.opensAt);
+  assert.equal(new Date(opened).toISOString(), "2026-09-04T00:00:00.000Z");
+  // Left unread since last week, or sent on a Tuesday: dropped, never added as new.
+  assert.equal(sentBeforeOpen(weekly, gate, new Date("2026-08-28T02:00:00Z")), true);
+  assert.equal(sentBeforeOpen(weekly, gate, new Date(opened - 3_600_000)), true);
+  // Sent just before the doors (Voice's forwarding delay) or once they opened: in.
+  assert.equal(sentBeforeOpen(weekly, gate, new Date(opened - FORWARDING_GRACE_MS)), false);
+  assert.equal(sentBeforeOpen(weekly, gate, MID_SHOW), false);
+  // A Date header, as the relay posts it.
+  assert.equal(sentBeforeOpen(weekly, gate, "Thu, 27 Aug 2026 22:15:00 -0400"), true);
+  assert.equal(sentBeforeOpen(weekly, gate, "Thu, 3 Sep 2026 21:15:00 -0400 (EDT)"), false);
+  // Unknown times count as in time, and so does everything while the host holds questions open.
+  assert.equal(sentBeforeOpen(weekly, gate, ""), false);
+  assert.equal(sentBeforeOpen(weekly, gate, undefined), false);
+  assert.equal(sentBeforeOpen(weekly, { opensAt: "" }, new Date("2026-08-28T02:00:00Z")), false);
+  const held = { ...weekly, alwaysOpen: true };
+  assert.equal(sentBeforeOpen(held, submissionWindow(held, [], new Date("2026-09-07T16:00:00Z")), new Date("2026-09-07T15:00:00Z")), false);
 });

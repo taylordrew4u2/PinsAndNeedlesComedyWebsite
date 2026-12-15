@@ -72,6 +72,8 @@ export default function QuestionsManager(props: Props) {
   const rows = boardRows(props);
   const counts = filterCounts(rows);
   const listed = filterRows(rows, filter, search);
+  // The All tab leaves the archive out. When it comes up empty, the Archived tab may still hold matches: say so.
+  const archivedToo = filter === "all" && !listed.length ? filterRows(rows, "archived", search).length : 0;
   // The picked question, as it is now: it may have moved or gone since the sheet opened.
   const pickedRow = picking ? rows.find((row) => row.question.id === picking.question.id) ?? null : null;
 
@@ -125,7 +127,7 @@ export default function QuestionsManager(props: Props) {
     >
       <header className="shrink-0 border-b border-white/10 px-4 pb-3 pt-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-xl font-semibold">Questions <span className="text-neutral-400">({rows.length})</span></h2>
+          <h2 className="text-xl font-semibold">Questions <span className="text-neutral-400">({counts.all})</span></h2>
           <div className="flex gap-2">
             <button type="button" onClick={() => setAdding((value) => !value)} aria-expanded={adding} className={`${TAP} border border-white/30`}>{adding ? "Cancel" : "＋ Add"}</button>
             <button type="button" onClick={close} className={`${TAP} bg-white font-semibold text-black`}>Done</button>
@@ -206,9 +208,14 @@ export default function QuestionsManager(props: Props) {
         ) : null}
 
         {listed.length === 0 ? (
-          <p className="py-10 text-center text-neutral-400">
-            {search.trim() ? `Nothing matches “${search.trim()}”.` : filter === "all" ? "No questions yet. Tap ＋ Add, or wait for the QR." : `Nothing ${FILTER_LABELS[filter].toLowerCase()}.`}
-          </p>
+          <div className="py-10 text-center text-neutral-400">
+            <p>{search.trim() ? `Nothing matches “${search.trim()}”.` : filter === "all" ? "No questions yet. Tap ＋ Add, or wait for the QR." : `Nothing ${FILTER_LABELS[filter].toLowerCase()}.`}</p>
+            {archivedToo ? (
+              <button type="button" onClick={() => setFilter("archived")} className={`${TAP} mt-4 border border-white/30 text-white`}>
+                {search.trim() ? `Show ${archivedToo} archived ${archivedToo === 1 ? "match" : "matches"}` : `Show the archive (${archivedToo})`}
+              </button>
+            ) : null}
+          </div>
         ) : (
           <ul className="space-y-3">
             {listed.map((row) => {

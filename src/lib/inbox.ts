@@ -59,6 +59,15 @@ export function textFromMime(raw: string): string {
   return partText(raw || "", 0);
 }
 
+/**
+ * When the email was sent, from its own Date header: for a Voice forward,
+ * about when the text came in. "" when there is no header to read (a relay
+ * that posts only the words).
+ */
+export function mailDate(raw: string): string {
+  return headerValue(splitHeaders(raw || "").headers, "date");
+}
+
 /** How deep a nested multipart may go before this stops looking. */
 const MAX_MIME_DEPTH = 8;
 

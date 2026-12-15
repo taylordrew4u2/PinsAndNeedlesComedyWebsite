@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { canRunShow } from "@/lib/auth";
-import { sanitizeSubmission, sentBeforeClose, submissionWindow, textIntake } from "@/lib/decisions";
+import { sanitizeSubmission, sentBeforeClose, sentBeforeOpen, submissionWindow, textIntake } from "@/lib/decisions";
 import { looksLikeForwardedText, messageFromForward, textFromMime } from "@/lib/inbox";
 import { eachUnseen, type MailboxClient } from "@/lib/mailbox";
 import { getContent } from "@/lib/store";
@@ -58,10 +58,12 @@ export async function POST() {
 
   const content = await getContent();
   const { weekly } = content;
-  // In the window texts are added. While the host has closed questions they
-  // are read, and the ones sent after the close dropped, as the form turns
-  // people away; otherwise they stay unread and come in once the window opens.
-  const intake = textIntake(weekly, submissionWindow(weekly, content.shows));
+  // In the window texts are added, except any sent before it opened. While the
+  // host has closed questions they are read, and the ones sent after the close
+  // dropped, as the form turns people away; otherwise they stay unread until
+  // the window opens, and then the ones sent before it are dropped.
+  const gate = submissionWindow(weekly, content.shows);
+  const intake = textIntake(weekly, gate);
   if (intake === "wait") {
     return NextResponse.json<Ingested & { ok: true }>({
       ok: true,
@@ -96,7 +98,10 @@ export async function POST() {
         // when the host closed goes in like any other: it is only late
         // because the mailbox is read late.
         const tooLate = intake === "drop" && !sentBeforeClose(weekly, message.internalDate);
-        if (tooLate || !looksLikeForwardedText(from, subject)) {
+        // Left unread since an earlier night (the mailbox is only read while the Control Center is open), or
+        // sent between shows: not tonight's question, so read and dropped rather than added as a new one.
+        const tooEarly = intake === "add" && sentBeforeOpen(weekly, gate, message.internalDate);
+        if (tooLate || tooEarly || !looksLikeForwardedText(from, subject)) {
           skipped += 1;
           return;
         }

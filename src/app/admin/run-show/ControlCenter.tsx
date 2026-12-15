@@ -181,6 +181,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   // Every id seen so far; null until the first load, so nothing already in the pile counts as new.
   const known = useRef<Set<string> | null>(null);
   const lastIngest = useRef(0);
+  const ingesting = useRef<Promise<void> | null>(null);
   const pingOn = useRef(ping);
   useEffect(() => { pingOn.current = ping; }, [ping]);
   // Where every card's saving stands, by the card's id, for the sign at the top of the page. Cards say so only when it changes.
@@ -190,15 +191,24 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   }, []);
   const phaseOf = (card: string) => (phase: SavePhase) => notePhase(card, phase);
 
+  /**
+   * Pull forwarded texts, one pull at a time: two at once could add the same
+   * text twice. A pull already out is waited for rather than doubled.
+   */
+  const pullTexts = useCallback(() => {
+    if (!ingesting.current) {
+      lastIngest.current = Date.now();
+      ingesting.current = collectTexts(setTexting).finally(() => { ingesting.current = null; });
+    }
+    return ingesting.current;
+  }, []);
+
   const refresh = useCallback(async () => {
     if (loading.current || pending.current > 0) return;
     loading.current = true;
     const started = revision.current;
     try {
-      if (Date.now() - lastIngest.current > INGEST_EVERY_MS) {
-        lastIngest.current = Date.now();
-        await collectTexts(setTexting);
-      }
+      if (Date.now() - lastIngest.current > INGEST_EVERY_MS) await pullTexts();
       const { response, text } = await fetchWithin(API, { cache: "no-store" }, POLL_TIMEOUT_MS);
       if (response.status === 401) { setAuthLost(true); return; }
       const data = JSON.parse(text) as State & { error?: string };
@@ -224,7 +234,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
     } catch (failure) {
       if (started === revision.current) setLoadError(plainError(failure, "Could not load questions."));
     } finally { loading.current = false; }
-  }, [build]);
+  }, [build, pullTexts]);
 
   useEffect(() => {
     // refresh reads external server state, rather than deriving state from props.
@@ -263,9 +273,11 @@ export default function ControlCenter({ build = "", producer = false }: { build?
    * the buttons live, so the click that took the focus away still lands. A
    * `background` change (one the page makes by itself) is quiet too, leaves
    * the host's notice and error alone, gives up sooner, and fails silently:
-   * the next one tries again.
+   * the next one tries again. An `own` change shows its own `failed` words
+   * whatever the server said (that goes to the console): for a step where
+   * what to do next matters more than why it failed.
    */
-  const change = (endpoint: string, body: object, done: (data: Change & Record<string, unknown>) => void, failed = "Could not update the screen.", { quiet = false, background = false } = {}): Promise<boolean> => {
+  const change = (endpoint: string, body: object, done: (data: Change & Record<string, unknown>) => void, failed = "Could not update the screen.", { quiet = false, background = false, own = false } = {}): Promise<boolean> => {
     const loudOne = !quiet && !background;
     pending.current += 1;
     revision.current += 1;
@@ -301,7 +313,11 @@ export default function ControlCenter({ build = "", producer = false }: { build?
         done(data);
         return true;
       } catch (failure) {
-        fail(gaveUp(failure) ? NO_ANSWER : plainError(failure, failed));
+        if (gaveUp(failure)) fail(NO_ANSWER);
+        else if (own) {
+          console.warn("[control center]", plainError(failure, failed));
+          fail(failed);
+        } else fail(plainError(failure, failed));
         return false;
       } finally {
         revision.current += 1;
@@ -670,10 +686,12 @@ export default function ControlCenter({ build = "", producer = false }: { build?
     // The server archives a batch at a time so a big pile cannot outlast one
     // request; keep asking until it says nothing is left. Bounded, so a server
     // that stopped making progress cannot spin here.
+    // Texts still in the mailbox are tonight's too: in the pile first, so they are archived with it.
+    await pullTexts();
     let done = false;
     for (let pass = 0; pass < 40; pass += 1) {
       let remaining = 0;
-      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, "Could not archive the pile.");
+      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, "Could not archive the pile. Try again.", { own: true });
       if (!ok) break;
       if (!remaining) { done = true; break; }
     }
@@ -701,10 +719,14 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       setState((current) => current ? { ...current, selected: null, message: current.message ? { ...current.message, on: false } : current.message } : current);
     }, "Could not clear the lineup and the screen. Try again.");
     if (!cleared) { await refresh(); return; }
+    // Texts still in the mailbox are tonight's too: in the pile first, so they are archived with it.
+    await pullTexts();
     let archived = false;
     for (let pass = 0; pass < 40; pass += 1) {
       let remaining = 0;
-      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, "The screen and lineup are clear, but the questions could not be archived. Tap Start a fresh show again.");
+      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, pass
+        ? "The screen and lineup are clear, but some questions are not archived yet. Tap Start a fresh show again."
+        : "The screen and lineup are clear, but the questions could not be archived. Tap Start a fresh show again.", { own: true });
       if (!ok) break;
       if (!remaining) { archived = true; break; }
     }
