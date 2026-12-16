@@ -464,6 +464,29 @@ export function sentBeforeClose(
 }
 
 /**
+ * Whether a forwarded text was sent before tonight's window opened: left
+ * unread in the mailbox since an earlier night, or sent between shows. The
+ * form would have turned it away then, so it is turned away now too, never
+ * added to tonight's pile as a new question. Allowing for the forwarding
+ * delay, a text sent just before the doors opened still counts.
+ *
+ * Not while the host holds questions open by hand: every text is wanted
+ * then, and the next scheduled opening may still be days away. When either
+ * time is missing there is no telling, and the text counts as in time.
+ */
+export function sentBeforeOpen(
+  weekly: Pick<WeeklyPage, "alwaysOpen">,
+  window: Pick<SubmissionWindow, "opensAt">,
+  sentAt: Date | string | undefined
+): boolean {
+  if (weekly.alwaysOpen) return false;
+  const opened = Date.parse(window.opensAt || "");
+  const sent = sentAt instanceof Date ? sentAt.getTime() : Date.parse(sentAt || "");
+  if (!Number.isFinite(opened) || !Number.isFinite(sent)) return false;
+  return sent < opened - FORWARDING_GRACE_MS;
+}
+
+/**
  * What the mailbox intake does with forwarded texts right now. In the window
  * they are added. While the host has questions closed they are read, and the
  * ones sent after the close dropped (see sentBeforeClose), the same as the

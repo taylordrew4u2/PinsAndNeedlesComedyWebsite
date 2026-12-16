@@ -228,6 +228,13 @@ Setting it up is four steps and takes a few minutes; they are written at the top
 of the script. Run its `checkSetup` first — it posts nothing and tells you
 whether the secret matches.
 
+**Set it up before December 2026?** Paste the current script over the old one
+(the properties and the trigger stay as they are). The old copy posted every
+text in a conversation again whenever that number texted once more, so an
+archived question, or last week's, could come back into the pile as new. The
+site now drops any text sent before the window opened, but only the new script
+stops a repeat within the same night.
+
 Anything else that can make an HTTP request works too: a mail relay with
 webhooks, an automation (Zapier, Make, Zoho Flow), a shortcut on a phone.
 

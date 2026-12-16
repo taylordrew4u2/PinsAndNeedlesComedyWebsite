@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addListed, getsASet, listedNames as listed, listedNotice, nameKey, showNight, showStart, showUnderway, type ListedName } from "../src/lib/listed-performers.ts";
-import { DEFAULT_TIMING, MAX_PERFORMERS, freshLineup, keepUnseen, parseLineup, rearrange, setLineupTiming, type Lineup, type Performer } from "../src/lib/segment.ts";
+import { addListed, getsASet, listedCardId, listedNames as listed, listedNotice, nameKey, rememberSets, showNight, showStart, showUnderway, type ListedName } from "../src/lib/listed-performers.ts";
+import { DEFAULT_TIMING, MAX_PERFORMERS, clearFinished, freshLineup, keepUnseen, parseLineup, parseSeen, rearrange, seenCards, setLineupTiming, startPerformer, stopAll, typedNames, type Lineup, type Performer } from "../src/lib/segment.ts";
 import type { Show, ShowPerformer } from "../src/lib/types.ts";
 
 const person = (name: string, role = ""): ShowPerformer => ({ id: name, name, role, note: "", imageUrl: "", imageAlt: "", url: "" });
@@ -21,6 +21,8 @@ const card = (id: string, name: string, extra: Partial<Performer> = {}): Perform
 });
 const empty: Lineup = { timing: DEFAULT_TIMING, performers: [] };
 const ids = (n: number) => `web-t-${n}`;
+/** What a host's screen showed: ids, or [id, name] pairs. */
+const shown = (...cards: (string | [string, string])[]) => new Map<string, string | null>(cards.map((entry) => (typeof entry === "string" ? [entry, null] : entry)));
 
 test("the show night runs until 5am New York time", () => {
   // 9pm EST on Dec 3 is 02:00Z on Dec 4.
@@ -31,10 +33,10 @@ test("the show night runs until 5am New York time", () => {
 });
 
 test("who gets a set: comics and guests, not the host, artists, vendors or musicians", () => {
-  for (const role of ["", "Comedian", "comic", "Headliner", "Special guest", "Stand-up", "Comedian & host", "Magician", "Feature", "Featured comedian", "Opener", "Opening act", "Guest performer", "Host & comic", "Tattoo artist & comedian"]) {
+  for (const role of ["", "Comedian", "comic", "Headliner", "Special guest", "Stand-up", "Comedian & host", "Magician", "Feature", "Featured comedian", "Opener", "Opening act", "Guest performer", "Host & comic", "Tattoo artist & comedian", "Pierce Brosnan impressionist"]) {
     assert.equal(getsASet(role), true, role);
   }
-  for (const role of ["Host", "Host & Producer", "Co-host", "MC", "Tattoo artist", "Vendor", "DJ", "Musician", "Photographer", "Guest host", "Musical guest", "Featured artist", "Featured tattoo artist", "Opening DJ", "Artist", "Live music"]) {
+  for (const role of ["Host", "Host & Producer", "Co-host", "MC", "Tattoo artist", "Vendor", "DJ", "Musician", "Photographer", "Guest host", "Musical guest", "Featured artist", "Featured tattoo artist", "Opening DJ", "Artist", "Live music", "Piercer", "Body piercer", "Body piercing", "Piercing"]) {
     assert.equal(getsASet(role), false, role);
   }
 });
@@ -158,6 +160,11 @@ test("addListed: a name fixed on the website renames its card, unless the host c
   const gone = addListed(deleted, [named("John Smith", "act-1")], "2026-12-03", ids);
   assert.deepEqual([gone.added, gone.renamed], [[], []]);
   assert.deepEqual(gone.lineup.performers.map((p) => p.name), ["Alex Kim"]);
+  // Its card gone, tonight's card with the old name is theirs (made again by hand, or by another device's check).
+  const remade: Lineup = { ...first.lineup, performers: [card("p-7", "Jon Smith"), ...first.lineup.performers.filter((p) => p.id !== "web-t-0")] };
+  const followed = addListed(remade, [named("John Smith", "act-1")], "2026-12-03", ids);
+  assert.deepEqual(followed.renamed, [["Jon Smith", "John Smith"]]);
+  assert.deepEqual(followed.lineup.listed?.links?.[0], { ref: "act-1", card: "p-7", key: "john smith" });
   // A name with no lasting id on the website is a new name: the new spelling comes in as its own card.
   const loose = addListed(addListed(empty, [named("Jon Smith")], "2026-12-03", ids).lineup, [named("John Smith")], "2026-12-03", ids);
   assert.deepEqual(loose.added, ["John Smith"]);
@@ -205,23 +212,92 @@ test("the night's record survives saving, timing changes and a fresh show after 
   assert.deepEqual(broken.listed, { date: "2026-12-03", names: ["sam"] });
 });
 
-test("showUnderway: a set timed tonight, or the clock long after the start, says the show is on", () => {
+test("showUnderway: a set run tonight, or the clock well after the start, says the show is on", () => {
   const start = new Date("2026-12-04T02:00:00.000Z"); // 9pm New York on Dec 3
   const at = (iso: string) => Date.parse(iso);
-  const ran = (startedAt: string): Lineup => ({ ...empty, performers: [card("p-1", "Sam", { startedAt, ranWith: DEFAULT_TIMING })] });
+  const ran = (startedAt: string, stoppedAt: string | null = null): Lineup => ({ ...empty, performers: [card("p-1", "Sam", { startedAt, stoppedAt, ranWith: DEFAULT_TIMING })] });
   // Before the show: last week's cards, or a set tried out on the screen hours early, do not count.
   assert.equal(showUnderway(ran("2026-11-27T02:30:00.000Z"), start, "2026-12-03", at("2026-12-03T23:00:00.000Z")), false);
   assert.equal(showUnderway(ran("2026-12-03T22:00:00.000Z"), start, "2026-12-03", at("2026-12-03T23:00:00.000Z")), false);
   assert.equal(showUnderway(empty, start, "2026-12-03", at("2026-12-04T01:59:00.000Z")), false);
-  // A set timed from half an hour before the start on: the show is on.
-  assert.equal(showUnderway(ran("2026-12-04T01:45:00.000Z"), start, "2026-12-03", at("2026-12-04T01:50:00.000Z")), true);
-  assert.equal(showUnderway(ran("2026-12-04T02:15:00.000Z"), start, "2026-12-03", at("2026-12-04T05:00:00.000Z")), true);
-  // Nothing timed, but two hours past the start: the show is over.
-  assert.equal(showUnderway(empty, start, "2026-12-03", at("2026-12-04T03:59:00.000Z")), false);
-  assert.equal(showUnderway(empty, start, "2026-12-03", at("2026-12-04T04:00:00.000Z")), true);
-  // No start time known: only a set timed tonight says so.
+  // Tried out during doors, twenty minutes before the start, even run its full length: not the show.
+  assert.equal(showUnderway(ran("2026-12-04T01:40:00.000Z"), start, "2026-12-03", at("2026-12-04T01:58:00.000Z")), false);
+  // Tried out just before the start and stopped a minute in: not a set.
+  assert.equal(showUnderway(ran("2026-12-04T01:55:00.000Z", "2026-12-04T01:56:00.000Z"), start, "2026-12-03", at("2026-12-04T01:57:00.000Z")), false);
+  // Before the listed start the show is not on, even with a set running since ten to.
+  assert.equal(showUnderway(ran("2026-12-04T01:52:00.000Z"), start, "2026-12-03", at("2026-12-04T01:59:00.000Z")), false);
+  // From the start, a set begun up to ten minutes early counts once it has run two minutes.
+  assert.equal(showUnderway(ran("2026-12-04T01:52:00.000Z"), start, "2026-12-03", at("2026-12-04T02:00:00.000Z")), true);
+  assert.equal(showUnderway(ran("2026-12-04T02:01:00.000Z"), start, "2026-12-03", at("2026-12-04T02:02:00.000Z")), false);
+  assert.equal(showUnderway(ran("2026-12-04T02:01:00.000Z"), start, "2026-12-03", at("2026-12-04T02:03:00.000Z")), true);
+  // Started by mistake and stopped twenty seconds in: not a set, even later.
+  assert.equal(showUnderway(ran("2026-12-04T02:01:00.000Z", "2026-12-04T02:01:20.000Z"), start, "2026-12-03", at("2026-12-04T02:30:00.000Z")), false);
+  assert.equal(showUnderway(ran("2026-12-04T02:15:00.000Z", "2026-12-04T02:20:00.000Z"), start, "2026-12-03", at("2026-12-04T05:00:00.000Z")), true);
+  // A two-minute spot cut a few seconds short (the next card started early) is still a set; half of it is the least.
+  const spot = (startedAt: string, stoppedAt: string): Lineup => ({ ...empty, performers: [card("p-1", "Sam", { startedAt, stoppedAt, ranWith: { ...DEFAULT_TIMING, setMs: 120_000 } })] });
+  assert.equal(showUnderway(spot("2026-12-04T02:10:00.000Z", "2026-12-04T02:11:55.000Z"), start, "2026-12-03", at("2026-12-04T02:30:00.000Z")), true);
+  assert.equal(showUnderway(spot("2026-12-04T02:10:00.000Z", "2026-12-04T02:11:00.000Z"), start, "2026-12-03", at("2026-12-04T02:30:00.000Z")), true);
+  assert.equal(showUnderway(spot("2026-12-04T02:10:00.000Z", "2026-12-04T02:10:50.000Z"), start, "2026-12-03", at("2026-12-04T02:30:00.000Z")), false);
+  // Nothing timed (the questions put up by hand), but ninety minutes past the start: the show is on or over.
+  assert.equal(showUnderway(empty, start, "2026-12-03", at("2026-12-04T03:29:00.000Z")), false);
+  assert.equal(showUnderway(empty, start, "2026-12-03", at("2026-12-04T03:30:00.000Z")), true);
+  // No start time known: only a set run tonight says so.
   assert.equal(showUnderway(ran("2026-12-03T22:00:00.000Z"), null, "2026-12-03", at("2026-12-03T23:00:00.000Z")), true);
   assert.equal(showUnderway(ran("2026-11-27T02:30:00.000Z"), null, "2026-12-03", at("2026-12-04T09:00:00.000Z")), false);
+});
+
+test("a fresh show after the show keeps the night's record, however the cards were cleared", () => {
+  const start = new Date("2026-12-04T02:00:00.000Z");
+  const date = "2026-12-03";
+  const at = (iso: string) => Date.parse(iso);
+  const bill = [named("Ann", "a-1"), named("Bob", "a-2"), named("Cat", "a-3")];
+  let lineup = addListed(empty, bill, date).lineup;
+  // Sets at 21:05, 21:20 and 21:35; the last one stopped at 21:50.
+  const [ann, bob, cat] = lineup.performers.map((p) => p.id);
+  lineup = startPerformer(lineup, ann, at("2026-12-04T02:05:00.000Z")) ?? lineup;
+  lineup = startPerformer(lineup, bob, at("2026-12-04T02:20:00.000Z")) ?? lineup;
+  lineup = startPerformer(lineup, cat, at("2026-12-04T02:35:00.000Z")) ?? lineup;
+  lineup = stopAll(lineup, at("2026-12-04T02:45:00.000Z"));
+  // Clear finished cards at 22:30: the cards go, their sets stay in the record, and survive saving.
+  const clearedAt = at("2026-12-04T03:30:00.000Z");
+  const cleared = parseLineup(JSON.parse(JSON.stringify(rememberSets(lineup, clearFinished(lineup, clearedAt), date, clearedAt))));
+  assert.deepEqual(cleared.performers, []);
+  assert.deepEqual(cleared.listed?.sets, ["2026-12-04T02:05:00.000Z", "2026-12-04T02:20:00.000Z", "2026-12-04T02:35:00.000Z"]);
+  // A fresh show at 22:35 keeps the record, so the check after it adds nobody back.
+  const now = at("2026-12-04T03:35:00.000Z");
+  assert.equal(showUnderway(cleared, start, date, now), true);
+  const fresh = rememberSets(cleared, freshLineup(cleared, true), date, now);
+  assert.deepEqual(addListed(fresh, bill, date).added, []);
+  // Pressed again at 22:37 (the archive needed another try): the same.
+  assert.equal(showUnderway(fresh, start, date, at("2026-12-04T03:37:00.000Z")), true);
+  // Straight from a lineup with its cards, the first press remembers the sets for a second one.
+  const first = rememberSets(lineup, freshLineup(lineup, showUnderway(lineup, start, date, now)), date, now);
+  assert.equal(first.listed?.sets?.length, 3);
+  assert.equal(showUnderway(first, start, date, at("2026-12-04T03:37:00.000Z")), true);
+  // A card removed by hand counts the same, and the sets carry through the next website check.
+  assert.equal(rememberSets(lineup, { ...lineup, performers: lineup.performers.slice(1) }, date, now).listed?.sets?.length, 1);
+  assert.deepEqual(addListed(first, [...bill, named("Dee", "a-4")], date).lineup.listed?.sets, first.listed?.sets);
+  // Nothing removed, nothing written: the same lineup back.
+  assert.equal(rememberSets(lineup, lineup, date, now), lineup);
+});
+
+test("a fresh show before the show brings the bill back, a try-out on the screen or not", () => {
+  const start = new Date("2026-12-04T02:00:00.000Z");
+  const date = "2026-12-03";
+  const at = (iso: string) => Date.parse(iso);
+  const bill = [named("Ann", "a-1"), named("Bob", "a-2")];
+  let lineup = addListed(empty, bill, date).lineup;
+  // At 20:55 Ann's card is started to test the screen and stopped a minute later.
+  const tried = stopAll(startPerformer(lineup, lineup.performers[0].id, at("2026-12-04T01:55:00.000Z")) ?? lineup, at("2026-12-04T01:56:00.000Z"));
+  const clearedAt = at("2026-12-04T01:57:00.000Z");
+  assert.equal(rememberSets(tried, clearFinished(tried, clearedAt), date, clearedAt).listed?.sets, undefined, "a try-out is not remembered as a set");
+  // Left running four minutes instead, it is still a try-out while the listed start is ahead.
+  lineup = stopAll(startPerformer(lineup, lineup.performers[0].id, at("2026-12-04T01:53:00.000Z")) ?? lineup, at("2026-12-04T01:57:00.000Z"));
+  const now = at("2026-12-04T01:58:00.000Z");
+  assert.equal(showUnderway(lineup, start, date, now), false);
+  const fresh = rememberSets(lineup, freshLineup(lineup, showUnderway(lineup, start, date, now)), date, now);
+  assert.equal(fresh.listed, undefined);
+  assert.deepEqual(addListed(fresh, bill, date).added, ["Ann", "Bob"]);
 });
 
 test("showStart: tonight's show time, else the weekly time, in New York", () => {
@@ -247,12 +323,158 @@ test("keepUnseen: a lineup saved from an older view keeps the cards that view ne
   const stored: Lineup = { ...empty, performers: [card("p-1", "Manual Comic"), card("p-2", "Dropped"), card("web-t-0", "Sam Rivera")] };
   // The host's screen had p-1 and p-2 (Sam came in from the website a moment ago): they deleted p-2.
   const input = [{ id: "p-1", name: "Manual Comic", slots: [null, null, null, null] }];
-  const kept = rearrange(stored, keepUnseen(stored, input, new Set(["p-1", "p-2"])), Date.now());
+  const kept = rearrange(stored, keepUnseen(stored, input, shown("p-1", "p-2")), Date.now());
   assert.deepEqual(kept.performers.map((p) => p.id), ["p-1", "web-t-0"]);
   // A card on the host's screen and left out of the lineup is gone, as before; an older page sends no view.
-  assert.deepEqual(rearrange(stored, keepUnseen(stored, input, new Set(["p-1", "p-2", "web-t-0"])), Date.now()).performers.map((p) => p.id), ["p-1"]);
+  assert.deepEqual(rearrange(stored, keepUnseen(stored, input, shown("p-1", "p-2", "web-t-0")), Date.now()).performers.map((p) => p.id), ["p-1"]);
   assert.deepEqual(keepUnseen(stored, input, null), input);
   // A card the host made just now is in the lineup already, not added twice.
   const made = [...input, { id: "p-9", name: "New", slots: [null, null, null, null] }];
-  assert.deepEqual(keepUnseen(stored, made, new Set(["p-1", "p-2", "web-t-0"])).map((p) => p.id), ["p-1", "p-9"]);
+  assert.deepEqual(keepUnseen(stored, made, shown("p-1", "p-2", "web-t-0")).map((p) => p.id), ["p-1", "p-9"]);
+  // Cards added since, with the host's new one, can make more than a lineup holds: the route turns that save
+  // back ("The lineup just changed") rather than cut cards off the end.
+  const full: Lineup = { ...empty, performers: Array.from({ length: MAX_PERFORMERS }, (_, i) => card(`c-${i}`, `Comic ${i}`)) };
+  const view = full.performers.slice(0, MAX_PERFORMERS - 3);
+  const plusOne = [...view.map(({ id, name, slots }) => ({ id, name, slots })), { id: "p-new", name: "", slots: [null, null, null, null] }];
+  assert.equal(keepUnseen(full, plusOne, shown(...view.map((p) => p.id))).length, MAX_PERFORMERS + 1);
+});
+
+test("keepUnseen: a name the host left alone keeps a rename made since; one they typed wins", () => {
+  const stored: Lineup = { ...empty, performers: [card("p-1", "Dana Walkup"), card("web-t-0", "Sam Rivera")] };
+  // The screen showed "Sam Riviera" (the website check renamed it a moment ago); the host typed Dana's name.
+  const input = [{ id: "p-1", name: "Dana Walkup", slots: [null, null, null, null] }, { id: "web-t-0", name: "Sam Riviera", slots: [null, null, null, null] }];
+  const view = shown(["p-1", ""], ["web-t-0", "Sam Riviera"]);
+  assert.deepEqual(keepUnseen(stored, input, view).map((p) => p.name), ["Dana Walkup", "Sam Rivera"]);
+  assert.deepEqual(rearrange(stored, keepUnseen(stored, input, view), Date.now()).performers.map((p) => p.name), ["Dana Walkup", "Sam Rivera"]);
+  // The host retyped Sam's name themselves: theirs stands.
+  const typed = [input[0], { ...input[1], name: "Sammy" }];
+  assert.deepEqual(keepUnseen(stored, typed, view).map((p) => p.name), ["Dana Walkup", "Sammy"]);
+  // An older page sends no names: the lineup is taken as it is.
+  assert.deepEqual(keepUnseen(stored, input, shown("p-1", "web-t-0")).map((p) => p.name), ["Dana Walkup", "Sam Riviera"]);
+});
+
+test("parseSeen: the cards a page saw, with the names it showed when it says", () => {
+  assert.deepEqual(parseSeen(["p-1", { id: "p-2", name: "Sam" }, { id: "p-3" }]), new Map([["p-1", null], ["p-2", "Sam"], ["p-3", null]]));
+  assert.equal(parseSeen("p-1"), undefined);
+  assert.equal(parseSeen([{ id: "bad id" }]), undefined);
+  assert.equal(parseSeen([{ id: "p-1", name: 7 }]), undefined);
+  assert.equal(parseSeen([{ id: "p-1", name: "x".repeat(201) }]), undefined);
+  assert.equal(parseSeen(Array.from({ length: MAX_PERFORMERS * 2 + 1 }, (_, i) => `p-${i}`)), undefined);
+});
+
+test("a name typed on the page is the host's own in every save until the server answers, failed save or not", () => {
+  const slots = [null, null, null, null];
+  const input = (lineup: Lineup) => lineup.performers.map(({ id, name }) => ({ id, name, slots }));
+  // What a save sends, as the server reads it.
+  const sent = (page: Lineup, typed: string[]) => parseSeen(JSON.parse(JSON.stringify(seenCards(page, typed)))) ?? null;
+  const stored: Lineup = { ...empty, performers: [card("p-1", "Ann"), card("p-2", "")] };
+  // The host types "Dana" into the second card: the page shows it at once, and the save names it as typed.
+  const first = input(stored).map((entry) => (entry.id === "p-2" ? { ...entry, name: "Dana" } : entry));
+  const typed = typedNames(stored, [], first);
+  assert.deepEqual(typed, ["p-2"]);
+  assert.deepEqual(seenCards(stored, typed), [{ id: "p-1", name: "Ann" }, { id: "p-2" }]);
+  assert.deepEqual(keepUnseen(stored, first, sent(stored, typed)).map((p) => p.name), ["Ann", "Dana"]);
+  // That save fails, and "+ Add performer" goes out from the page as it shows: the typed name goes with it.
+  const page: Lineup = { ...stored, performers: [card("p-1", "Ann"), card("p-2", "Dana")] };
+  const second = [...input(page), { id: "p-3", name: "", slots }];
+  const still = typedNames(page, typed, second);
+  assert.deepEqual(still, ["p-2"]);
+  assert.deepEqual(keepUnseen(stored, second, sent(page, still)).map((p) => p.name), ["Ann", "Dana", ""]);
+  // Sent as a name the page merely showed, it would read as left alone, and the server would keep its blank.
+  assert.deepEqual(keepUnseen(stored, second, sent(page, [])).map((p) => p.name), ["Ann", "", ""]);
+  // In that same save, a name the host left alone still follows a rename made since (the website's fix).
+  const fixed: Lineup = { ...stored, performers: [card("p-1", "Anne"), card("p-2", "")] };
+  assert.deepEqual(keepUnseen(fixed, second, sent(page, still)).map((p) => p.name), ["Anne", "Dana", ""]);
+  // Typed back to what it was while the first save is out (and that one lands): the last typing stands.
+  const undo = input(page).map((entry) => (entry.id === "p-2" ? { ...entry, name: "" } : entry));
+  assert.deepEqual(keepUnseen(page, undo, sent(page, typedNames(page, typed, undo))).map((p) => p.name), ["Ann", ""]);
+  // A card made on the page since has no shown name to differ from, and spacing alone is not typing.
+  assert.deepEqual(typedNames(stored, [], [...input(stored), { id: "p-3", name: "New" }]), []);
+  assert.deepEqual(typedNames(stored, [], input(stored).map((entry) => ({ ...entry, name: ` ${entry.name}  ` }))), []);
+  assert.deepEqual(typedNames(null, ["p-9"], first), ["p-9"]);
+});
+
+test("addListed: two checks at once make the same cards, so a save from either screen keeps one of each", () => {
+  const bill = [named("Sam Rivera", "act-1"), named("Alex Kim", "act-2")];
+  const a = addListed(empty, bill, "2026-12-03").lineup;
+  const b = addListed(empty, bill, "2026-12-03").lineup;
+  assert.deepEqual(a.performers.map((p) => p.id), b.performers.map((p) => p.id));
+  assert.match(a.performers[0].id, /^web-20261203-[0-9a-z]+$/);
+  // Laptop A's screen shows its own answer, phone B's write won: A's save keeps one card each.
+  const input = a.performers.map(({ id, name, slots }) => ({ id, name, slots }));
+  const saved = rearrange(b, keepUnseen(b, input, shown(...a.performers.map((p) => p.id))), Date.now());
+  assert.deepEqual(saved.performers.map((p) => p.name), ["Sam Rivera", "Alex Kim"]);
+  // Another night, other ids; an id already taken is stepped past.
+  assert.notEqual(listedCardId("2026-12-10", "sam rivera"), listedCardId("2026-12-03", "sam rivera"));
+  const taken = addListed({ ...empty, performers: [card(listedCardId("2026-12-03", "sam rivera"), "Someone else")] }, ["Sam Rivera"], "2026-12-03");
+  assert.equal(taken.lineup.performers[1].id, `${listedCardId("2026-12-03", "sam rivera")}-1`);
+  assert.equal(parseLineup(JSON.parse(JSON.stringify(taken.lineup))).performers.length, 2);
+});
+
+test("addListed: one website id under two names tonight brings both in by name, and settles", () => {
+  // A late show made with Make a copy keeps the early show's ids; a row typed over gives act-1 a second name.
+  const bill = [named("Sam Rivera", "act-1"), named("Priya Shah", "act-2"), named("Alex Kim", "act-1")];
+  const first = addListed(empty, bill, "2026-12-05", ids);
+  assert.deepEqual(first.added, ["Sam Rivera", "Priya Shah", "Alex Kim"]);
+  let lineup = first.lineup;
+  for (let check = 0; check < 3; check += 1) {
+    const next = addListed(lineup, bill, "2026-12-05", ids);
+    assert.equal(next.changed, false);
+    lineup = next.lineup;
+  }
+  // Sam came in with that id before the copy was made: Alex comes in, and nobody is renamed back and forth.
+  const before = addListed(empty, [named("Sam Rivera", "act-1"), named("Priya Shah", "act-2")], "2026-12-05", ids).lineup;
+  const copied = addListed(before, bill, "2026-12-05", ids);
+  assert.deepEqual([copied.added, copied.renamed], [["Alex Kim"], []]);
+  assert.equal(addListed(copied.lineup, bill, "2026-12-05", ids).changed, false);
+});
+
+test("addListed: two names swapped on the website leave the cards as they are and follow the right people", () => {
+  const first = addListed(empty, [named("Sam Rivera", "act-1"), named("Alex Kim", "act-2")], "2026-12-03", ids).lineup;
+  const swapped = addListed(first, [named("Alex Kim", "act-1"), named("Sam Rivera", "act-2")], "2026-12-03", ids);
+  assert.deepEqual(swapped.renamed, []);
+  assert.deepEqual(swapped.lineup.performers.map((p) => [p.id, p.name]), [["web-t-0", "Sam Rivera"], ["web-t-1", "Alex Kim"]]);
+  assert.deepEqual(swapped.lineup.listed?.links, [{ ref: "act-1", card: "web-t-1", key: "alex kim" }, { ref: "act-2", card: "web-t-0", key: "sam rivera" }]);
+  assert.equal(addListed(swapped.lineup, [named("Alex Kim", "act-1"), named("Sam Rivera", "act-2")], "2026-12-03", ids).changed, false);
+  // A later fix on the website renames the right card.
+  const fixed = addListed(swapped.lineup, [named("Alexander Kim", "act-1"), named("Sam Rivera", "act-2")], "2026-12-03", ids);
+  assert.deepEqual(fixed.renamed, [["Alex Kim", "Alexander Kim"]]);
+  // Rows typed over: Alex moved up into Sam's row and Pat took Alex's. Alex keeps their card, Pat comes in as new.
+  const typedOver = [named("Alex Kim", "act-1"), named("Pat Lee", "act-2")];
+  const moved = addListed(first, typedOver, "2026-12-03", ids);
+  assert.deepEqual([moved.added, moved.renamed], [["Pat Lee"], []]);
+  assert.deepEqual(moved.lineup.performers.map((p) => [p.id, p.name]), [["web-t-0", "Sam Rivera"], ["web-t-1", "Alex Kim"], ["web-t-2", "Pat Lee"]]);
+  assert.deepEqual(moved.lineup.listed?.links, [{ ref: "act-1", card: "web-t-1", key: "alex kim" }, { ref: "act-2", card: "web-t-2", key: "pat lee" }]);
+  assert.equal(addListed(moved.lineup, typedOver, "2026-12-03", ids).changed, false);
+  // The same with the rows the other way round on the bill.
+  const reversed = addListed(first, [named("Pat Lee", "act-2"), named("Alex Kim", "act-1")], "2026-12-03", ids);
+  assert.deepEqual([reversed.added, reversed.renamed], [["Pat Lee"], []]);
+  assert.deepEqual(reversed.lineup.performers.map((p) => p.name), ["Sam Rivera", "Alex Kim", "Pat Lee"]);
+});
+
+test("addListed: a name its card was renamed away from comes in again when it is back on the bill", () => {
+  const first = addListed(empty, [named("Sam Rivera", "act-1"), named("Eve Park", "act-2")], "2026-12-03", ids).lineup;
+  // Row 2 typed over on the website (Eve out, Jon in): Eve's card becomes Jon's, and Eve no longer counts as dealt with.
+  const over = addListed(first, [named("Sam Rivera", "act-1"), named("Jon Smith", "act-2")], "2026-12-03", ids);
+  assert.deepEqual(over.renamed, [["Eve Park", "Jon Smith"]]);
+  assert.deepEqual(over.lineup.listed?.names, ["sam rivera", "jon smith"]);
+  // Eve goes back on the bill later, in a row of her own: she gets a card again, once.
+  const back = [named("Sam Rivera", "act-1"), named("Jon Smith", "act-2"), named("Eve Park", "act-3")];
+  const again = addListed(over.lineup, back, "2026-12-03", ids);
+  assert.deepEqual([again.added, again.renamed], [["Eve Park"], []]);
+  assert.deepEqual(again.lineup.performers.map((p) => p.name), ["Sam Rivera", "Jon Smith", "Eve Park"]);
+  assert.equal(new Set(again.lineup.performers.map((p) => p.id)).size, 3);
+  assert.equal(addListed(again.lineup, back, "2026-12-03", ids).changed, false);
+  // The row changed back instead: the card is renamed back, and nobody is added.
+  const undone = addListed(over.lineup, [named("Sam Rivera", "act-1"), named("Eve Park", "act-2")], "2026-12-03", ids);
+  assert.deepEqual([undone.added, undone.renamed], [[], [["Jon Smith", "Eve Park"]]]);
+  assert.deepEqual(undone.lineup.listed?.names, ["sam rivera", "eve park"]);
+  // Another of tonight's cards has the old name too: it is still dealt with.
+  const twice: Lineup = { ...first, performers: [...first.performers, card("p-9", "Eve Park")] };
+  assert.deepEqual(addListed(twice, [named("Sam Rivera", "act-1"), named("Jon Smith", "act-2")], "2026-12-03", ids).lineup.listed?.names, ["sam rivera", "eve park", "jon smith"]);
+  // The host took Eve's card away before the row changed: nothing is renamed, and Eve stays away that night.
+  const removed: Lineup = { ...first, performers: first.performers.filter((p) => p.name !== "Eve Park") };
+  const gone = addListed(removed, [named("Sam Rivera", "act-1"), named("Jon Smith", "act-2")], "2026-12-03", ids);
+  assert.deepEqual([gone.added, gone.renamed], [[], []]);
+  assert.deepEqual(addListed(gone.lineup, back, "2026-12-03", ids).added, []);
 });

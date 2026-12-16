@@ -18,7 +18,7 @@ import { menuPages } from "@/lib/menu-rotation";
 import type { SavePhase } from "@/lib/save-state";
 import { EXPLAINER_MS } from "@/lib/explainer";
 import { NAME_MAX, PRELOAD_MAX } from "@/lib/decisions";
-import { clockText, durationWords, parseLineup, slottedIds, timingOf, type Lineup, type SegmentStatus } from "@/lib/segment";
+import { clockText, durationWords, parseLineup, seenCards, slottedIds, timingOf, typedNames, type Lineup, type SegmentStatus } from "@/lib/segment";
 import LineupPanel, { applyDrop, clockFor, firstEmptySlot, type Drag, type LineupInput } from "./LineupPanel";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import { listedNotice } from "@/lib/listed-performers";
@@ -44,6 +44,12 @@ import { openCard } from "./open-card";
 type State = {
   /** The performers' cards: names and questions, filled in ahead. */
   lineup: Lineup;
+  /**
+   * The cards whose name in `lineup` was typed on this page and has not come back from the server yet. A
+   * save sends such a name as the host's own, whatever the server holds: the save that carried it first
+   * may have failed, and the name still shows here.
+   */
+  typed?: string[];
   /** The set running now, as of `segmentAt`. */
   segment: SegmentStatus;
   /** When this page received `segment`, so the clock can keep ticking between polls. */
@@ -181,6 +187,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   // Every id seen so far; null until the first load, so nothing already in the pile counts as new.
   const known = useRef<Set<string> | null>(null);
   const lastIngest = useRef(0);
+  const ingesting = useRef<Promise<void> | null>(null);
   const pingOn = useRef(ping);
   useEffect(() => { pingOn.current = ping; }, [ping]);
   // Where every card's saving stands, by the card's id, for the sign at the top of the page. Cards say so only when it changes.
@@ -190,15 +197,24 @@ export default function ControlCenter({ build = "", producer = false }: { build?
   }, []);
   const phaseOf = (card: string) => (phase: SavePhase) => notePhase(card, phase);
 
+  /**
+   * Pull forwarded texts, one pull at a time: two at once could add the same
+   * text twice. A pull already out is waited for rather than doubled.
+   */
+  const pullTexts = useCallback(() => {
+    if (!ingesting.current) {
+      lastIngest.current = Date.now();
+      ingesting.current = collectTexts(setTexting).finally(() => { ingesting.current = null; });
+    }
+    return ingesting.current;
+  }, []);
+
   const refresh = useCallback(async () => {
     if (loading.current || pending.current > 0) return;
     loading.current = true;
     const started = revision.current;
     try {
-      if (Date.now() - lastIngest.current > INGEST_EVERY_MS) {
-        lastIngest.current = Date.now();
-        await collectTexts(setTexting);
-      }
+      if (Date.now() - lastIngest.current > INGEST_EVERY_MS) await pullTexts();
       const { response, text } = await fetchWithin(API, { cache: "no-store" }, POLL_TIMEOUT_MS);
       if (response.status === 401) { setAuthLost(true); return; }
       const data = JSON.parse(text) as State & { error?: string };
@@ -215,7 +231,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       }
       known.current = new Set([...(known.current ?? []), ...ids]);
       // Read the lineup as the server does, so one missing a newer field (say, from an older build) still draws.
-      setState({ ...withDefaults(data), lineup: parseLineup(data.lineup), segmentAt: Date.now() });
+      setState({ ...withDefaults(data), lineup: parseLineup(data.lineup), typed: [], segmentAt: Date.now() });
       // An editor whose question has moved on (shown, put in a card, deleted on another device)
       // closes for good, rather than opening again wherever the question turns up next.
       setEditing((current) => (current && !stillThere(current, data) ? null : current));
@@ -224,7 +240,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
     } catch (failure) {
       if (started === revision.current) setLoadError(plainError(failure, "Could not load questions."));
     } finally { loading.current = false; }
-  }, [build]);
+  }, [build, pullTexts]);
 
   useEffect(() => {
     // refresh reads external server state, rather than deriving state from props.
@@ -263,9 +279,11 @@ export default function ControlCenter({ build = "", producer = false }: { build?
    * the buttons live, so the click that took the focus away still lands. A
    * `background` change (one the page makes by itself) is quiet too, leaves
    * the host's notice and error alone, gives up sooner, and fails silently:
-   * the next one tries again.
+   * the next one tries again. An `own` change shows its own `failed` words
+   * whatever the server said (that goes to the console): for a step where
+   * what to do next matters more than why it failed.
    */
-  const change = (endpoint: string, body: object, done: (data: Change & Record<string, unknown>) => void, failed = "Could not update the screen.", { quiet = false, background = false } = {}): Promise<boolean> => {
+  const change = (endpoint: string, body: object, done: (data: Change & Record<string, unknown>) => void, failed = "Could not update the screen.", { quiet = false, background = false, own = false } = {}): Promise<boolean> => {
     const loudOne = !quiet && !background;
     pending.current += 1;
     revision.current += 1;
@@ -301,7 +319,11 @@ export default function ControlCenter({ build = "", producer = false }: { build?
         done(data);
         return true;
       } catch (failure) {
-        fail(gaveUp(failure) ? NO_ANSWER : plainError(failure, failed));
+        if (gaveUp(failure)) fail(NO_ANSWER);
+        else if (own) {
+          console.warn("[control center]", plainError(failure, failed));
+          fail(failed);
+        } else fail(plainError(failure, failed));
         return false;
       } finally {
         revision.current += 1;
@@ -502,7 +524,8 @@ export default function ControlCenter({ build = "", producer = false }: { build?
     if (!data.lineup || !data.segment) return;
     const lineup = parseLineup(data.lineup);
     const segment = data.segment;
-    setState((current) => current ? { ...current, lineup, segment, segmentAt: Date.now() } : current);
+    // The server's lineup: every name in it is one the server holds.
+    setState((current) => current ? { ...current, lineup, typed: [], segment, segmentAt: Date.now() } : current);
   };
 
   /**
@@ -544,10 +567,12 @@ export default function ControlCenter({ build = "", producer = false }: { build?
    * typed into a card) leaves the buttons live. True once the server has it.
    */
   const saveLineup = async (input: LineupInput, optimistic: Lineup, options?: { quiet?: boolean }) => {
-    setState((current) => current ? { ...current, lineup: optimistic } : current);
+    const typed = typedNames(state?.lineup ?? null, state?.typed ?? [], input);
+    setState((current) => current ? { ...current, lineup: optimistic, typed } : current);
     for (const entry of input) for (const id of entry.slots) if (id) forget(id);
-    // The cards this lineup was made from: one added since (from the website, or on another device) stays where it is.
-    const seen = state ? { seen: state.lineup.performers.map((performer) => performer.id) } : {};
+    // The cards this lineup was made from, with the names they showed: a card added since (from the website, or on
+    // another device) stays where it is, and a name changed since that the host left alone keeps its new spelling.
+    const seen = state ? { seen: seenCards(state.lineup, typed) } : {};
     const ok = await change(API, { lineup: input, ...seen }, takeLineup, "Could not save the lineup.", options);
     // Saved or not, the waiting list catches up with what moved in or out of the cards.
     await refresh();
@@ -670,10 +695,12 @@ export default function ControlCenter({ build = "", producer = false }: { build?
     // The server archives a batch at a time so a big pile cannot outlast one
     // request; keep asking until it says nothing is left. Bounded, so a server
     // that stopped making progress cannot spin here.
+    // Texts still in the mailbox are tonight's too: in the pile first, so they are archived with it.
+    await pullTexts();
     let done = false;
     for (let pass = 0; pass < 40; pass += 1) {
       let remaining = 0;
-      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, "Could not archive the pile.");
+      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, "Could not archive the pile. Try again.", { own: true });
       if (!ok) break;
       if (!remaining) { done = true; break; }
     }
@@ -701,10 +728,14 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       setState((current) => current ? { ...current, selected: null, message: current.message ? { ...current.message, on: false } : current.message } : current);
     }, "Could not clear the lineup and the screen. Try again.");
     if (!cleared) { await refresh(); return; }
+    // Texts still in the mailbox are tonight's too: in the pile first, so they are archived with it.
+    await pullTexts();
     let archived = false;
     for (let pass = 0; pass < 40; pass += 1) {
       let remaining = 0;
-      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, "The screen and lineup are clear, but the questions could not be archived. Tap Start a fresh show again.");
+      const ok = await change(PILE_API, { action: "archive-all" }, (data) => { remaining = Number(data.remaining) || 0; }, pass
+        ? "The screen and lineup are clear, but some questions are not archived yet. Tap Start a fresh show again."
+        : "The screen and lineup are clear, but the questions could not be archived. Tap Start a fresh show again.", { own: true });
       if (!ok) break;
       if (!remaining) { archived = true; break; }
     }

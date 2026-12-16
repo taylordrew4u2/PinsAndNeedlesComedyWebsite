@@ -4,6 +4,7 @@ import {
   forwardKey,
   htmlToText,
   looksLikeForwardedText,
+  mailDate,
   messageFromForward,
   textFromMime,
 } from "../src/lib/inbox.ts";
@@ -265,4 +266,19 @@ test("a multipart part with no readable content yields nothing", () => {
     "",
   ].join("\r\n");
   assert.equal(messageFromForward(textFromMime(mime)), "");
+});
+
+test("mailDate reads the email's own Date header, and nothing from the body", () => {
+  const raw = [
+    "Received: by 2002:a05:6214:1c8f with SMTP id gc15",
+    "Date: Thu, 03 Sep 2026 21:15:42 -0700 (PDT)",
+    "From: \"(555) 123-4567\" <15551234567.15559876543.abc@txt.voice.google.com>",
+    "Subject: New text message from (555) 123-4567",
+    "Content-Type: text/plain; charset=UTF-8",
+    "",
+    "Date: not this one",
+  ].join("\r\n");
+  assert.equal(mailDate(raw), "Thu, 03 Sep 2026 21:15:42 -0700 (PDT)");
+  assert.equal(mailDate("Should I quit my job?"), "");
+  assert.equal(mailDate(""), "");
 });

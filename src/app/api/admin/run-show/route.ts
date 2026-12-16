@@ -6,7 +6,7 @@ import { addSubmission, getSubmission, listPile, markShown, putBack } from "@/li
 import { clearLiveSelection, readLineup, readLiveSelection, readMenu, readMenuLayout, readMenuCountdown, startExplainer, writeLineup, writeLiveSelection, writeMenu, writeMenuLayout, writeMenuCountdown } from "@/lib/live-store";
 import { validateMenuLayout } from "@/lib/menu-layout";
 import { validateMenuCountdown } from "@/lib/menu-countdown";
-import { DEFAULT_TIMING, MAX_PERFORMERS, QUESTIONS_MAX, clearFinished, freshLineup, keepUnseen, parseCardTiming, parseTiming, rearrange, segmentScreen, segmentStatus, setCardTiming, setLineupTiming, slotCountFor, slottedIds, startPerformer, stopAll, type Lineup, type PerformerInput } from "@/lib/segment";
+import { DEFAULT_TIMING, MAX_PERFORMERS, QUESTIONS_MAX, clearFinished, freshLineup, keepUnseen, parseCardTiming, parseSeen, parseTiming, rearrange, segmentScreen, segmentStatus, setCardTiming, setLineupTiming, slotCountFor, slottedIds, startPerformer, stopAll, type Lineup, type PerformerInput } from "@/lib/segment";
 import { readDrinks, writeDrinks } from "@/lib/live-store";
 import { cleanColor, cleanMarquee, menuView, parseCustomMenuChange } from "@/lib/drink-menu";
 import { isMarqueeSpeed } from "@/lib/drink-menu";
@@ -21,7 +21,7 @@ import type { Show, Submission } from "@/lib/types";
 import { closeQuestions, closedByHost } from "@/lib/decisions";
 import { editSubmission } from "@/lib/submissions";
 import { copiesOnly, lineupAfterEdit, parseQuestionEdit, selectionAfterEdit } from "@/lib/questions";
-import { addListed, listedNames, showNight, showStart, showUnderway } from "@/lib/listed-performers";
+import { addListed, listedNames, rememberSets, showNight, showStart, showUnderway } from "@/lib/listed-performers";
 import { readPublicContent } from "@/lib/showrunner-public-content";
 
 export const dynamic = "force-dynamic";
@@ -190,9 +190,10 @@ export async function POST(request: Request) {
       // together race each other for it.
       const now = Date.now();
       const date = showNight(new Date(now));
-      // Cleared before tonight's show (last week's cards left over, a set tried out early): tonight's performers
-      // from the website come back in. Cleared once the show is on or over, they stay out. The start time is the
-      // one the public shows page lists; without it, only a set timed tonight says the show is on.
+      // Cleared before tonight's show (last week's cards left over, a late start, a set tried out on the screen):
+      // tonight's performers from the website come back in. Cleared once the show is on or over, they stay out,
+      // and the sets that ran stay in the night's record, so pressing it again finds the same (see showUnderway).
+      // The start time is the one the public shows page lists; without it, only a set run tonight says the show is on.
       let start: Date | null = null;
       if (space !== "rehearsal") {
         try {
@@ -203,7 +204,7 @@ export async function POST(request: Request) {
         }
       }
       const lineup = await readLineup(space);
-      const next = freshLineup(lineup, showUnderway(lineup, start, date, now));
+      const next = rememberSets(lineup, freshLineup(lineup, showUnderway(lineup, start, date, now)), date, now);
       await writeLineup(next, space);
       await clearLiveSelection(undefined, space);
       await clearMessage(space);
@@ -226,8 +227,7 @@ export async function POST(request: Request) {
       const content = await readPublicContent();
       const listed = listedNames(content.shows, content.weekly, date);
       const lineup = await readLineup(space);
-      const stamp = `${began.toString(36)}-${crypto.randomUUID().slice(0, 4)}`;
-      const result = addListed(lineup, listed, date, (n) => `web-${stamp}-${n}`);
+      const result = addListed(lineup, listed, date);
       if (result.changed) {
         if (Date.now() - began > LISTED_SAVE_WITHIN_MS) {
           return NextResponse.json({ error: "The website was slow to answer. The next check tries again." }, { status: 503, headers });
@@ -360,11 +360,10 @@ export async function POST(request: Request) {
   }
   if ("lineup" in body) {
     const raw = body.lineup;
-    // The cards the host's screen had when this lineup was made. Absent from older pages: the lineup is then taken as it is.
-    const seen = "seen" in body ? body.seen : undefined;
-    const seenValid = seen === undefined || (Array.isArray(seen) && seen.length <= MAX_PERFORMERS * 2
-      && seen.every((id) => typeof id === "string" && ID.test(id) && id.length <= 40));
-    const valid = seenValid && Array.isArray(raw) && raw.length <= MAX_PERFORMERS && raw.every((entry) => {
+    // The cards the host's screen had when this lineup was made, with the names it showed. Absent from older
+    // pages: the lineup is then taken as it is.
+    const seen = "seen" in body ? parseSeen(body.seen) : null;
+    const valid = seen !== undefined && Array.isArray(raw) && raw.length <= MAX_PERFORMERS && raw.every((entry) => {
       if (!entry || typeof entry !== "object") return false;
       const item = entry as Record<string, unknown>;
       return typeof item.id === "string" && ID.test(item.id) && item.id.length <= 40
@@ -392,7 +391,14 @@ export async function POST(request: Request) {
           return submission ? selectionFor(submission) : null;
         })),
       })));
-      const next = rearrange(lineup, keepUnseen(lineup, input, Array.isArray(seen) ? new Set(seen as string[]) : null), Date.now());
+      const merged = keepUnseen(lineup, input, seen);
+      // Cards added since the host's screen last looked (tonight's performers from the website, another device's)
+      // with the host's own would make more than a lineup holds: rather than cut some off, the host looks again.
+      if (new Set(merged.map((entry) => entry.id)).size > MAX_PERFORMERS) {
+        return NextResponse.json({ error: "The lineup just changed. Look it over and try again." }, { status: 409, headers });
+      }
+      const now = Date.now();
+      const next = rememberSets(lineup, rearrange(lineup, merged, now), showNight(new Date(now)), now);
       await writeLineup(next, space);
       return NextResponse.json(lineupView(next), { headers });
     } catch (error) {
@@ -506,8 +512,9 @@ export async function POST(request: Request) {
     if (body.clearFinished !== true) return NextResponse.json({ error: "Invalid lineup" }, { status: 400, headers });
     try {
       const lineup = await readLineup(space);
-      // Cards whose set has run go; never the one on stage, never one still to go.
-      const next = clearFinished(lineup, Date.now());
+      // Cards whose set has run go; never the one on stage, never one still to go. Tonight's record keeps their sets.
+      const now = Date.now();
+      const next = rememberSets(lineup, clearFinished(lineup, now), showNight(new Date(now)), now);
       if (next.performers.length !== lineup.performers.length) await writeLineup(next, space);
       return NextResponse.json(lineupView(next), { headers });
     } catch (error) {

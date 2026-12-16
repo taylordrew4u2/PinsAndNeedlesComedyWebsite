@@ -104,7 +104,7 @@ export type Performer = {
  * there). Names are kept as nameKey()s. A card the host deletes stays
  * deleted: its name is here, so it is not added again that night.
  */
-export type ListedRecord = { date: string; names: string[]; links?: ListedLink[] };
+export type ListedRecord = { date: string; names: string[]; links?: ListedLink[]; sets?: string[] };
 /**
  * A person from the website who came in as a card that night: their website
  * id (`ref`), the card they came in as, and the name (a nameKey()) the
@@ -113,6 +113,13 @@ export type ListedRecord = { date: string; names: string[]; links?: ListedLink[]
 export type ListedLink = { ref: string; card: string; key: string };
 /** How many names a night's record keeps: far more than any bill. */
 export const LISTED_NAMES_MAX = 100;
+/**
+ * The record's `sets`: when each of that night's sets started, for the sets
+ * that ran long enough to be one, kept once their cards are gone (cleared,
+ * removed, a fresh show), so "Start a fresh show" still knows the show went
+ * on. This many at most.
+ */
+export const LISTED_SETS_MAX = MAX_PERFORMERS * 2;
 
 export type Lineup = {
   /** The timing every card follows unless it has its own. */
@@ -183,7 +190,7 @@ function listedText(value: unknown): value is string {
 
 function parseListed(raw: unknown): ListedRecord | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const { date, names, links } = raw as Record<string, unknown>;
+  const { date, names, links, sets } = raw as Record<string, unknown>;
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(names)) return undefined;
   const kept = names.filter(listedText).slice(-LISTED_NAMES_MAX);
   const linked = (Array.isArray(links) ? links : []).flatMap((entry): ListedLink[] => {
@@ -191,7 +198,8 @@ function parseListed(raw: unknown): ListedRecord | undefined {
     const { ref, card, key } = entry as Record<string, unknown>;
     return listedText(ref) && typeof card === "string" && PERFORMER_ID.test(card) && listedText(key) ? [{ ref, card, key }] : [];
   }).slice(-LISTED_NAMES_MAX);
-  return linked.length ? { date, names: kept, links: linked } : { date, names: kept };
+  const ran = (Array.isArray(sets) ? sets : []).filter((at): at is string => listedText(at) && isoOrNull(at) !== null).slice(-LISTED_SETS_MAX);
+  return { date, names: kept, ...(linked.length ? { links: linked } : {}), ...(ran.length ? { sets: ran } : {}) };
 }
 
 function parseSlots(raw: unknown, count: number): (LiveSelection | null)[] {
@@ -344,16 +352,69 @@ export function rearrange(lineup: Lineup, next: PerformerInput[], now: number): 
 }
 
 /**
- * The host's new lineup with the cards it never had put back, at the end. A lineup is made from what the
- * host's screen showed; a card added since (tonight's performers in from the website, a card made on
- * another device) was not left out on purpose, so it stays. `seen` is the cards the screen showed; null
- * takes the lineup as it is.
+ * What the host's screen showed when a lineup was made from it: each card's
+ * id, and the name it showed when the page says (older pages send ids only).
  */
-export function keepUnseen(lineup: Lineup, next: PerformerInput[], seen: ReadonlySet<string> | null): PerformerInput[] {
+export type SeenCards = ReadonlyMap<string, string | null>;
+
+/** The `seen` a lineup save sends (ids, or { id, name } pairs); undefined when it is not one. */
+export function parseSeen(raw: unknown): SeenCards | undefined {
+  if (!Array.isArray(raw) || raw.length > MAX_PERFORMERS * 2) return undefined;
+  const seen = new Map<string, string | null>();
+  for (const entry of raw) {
+    const card = typeof entry === "string" ? { id: entry } : entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+    const name = card.name ?? null;
+    if (typeof card.id !== "string" || !PERFORMER_ID.test(card.id) || (name !== null && (typeof name !== "string" || name.length > 200))) return undefined;
+    seen.set(card.id, name);
+  }
+  return seen;
+}
+
+/**
+ * The host's new lineup over the one stored now. A lineup is made from what
+ * the host's screen showed (`seen`), and anything that changed since on the
+ * server was not undone on purpose: a card added since (tonight's performers
+ * in from the website, a card made on another device) stays, at the end, and
+ * a name the host left as it showed keeps the one stored now (renamed by the
+ * website, or on another device). Null `seen` takes the lineup as it is.
+ */
+export function keepUnseen(lineup: Lineup, next: PerformerInput[], seen: SeenCards | null): PerformerInput[] {
   if (!seen) return next;
+  const stored = new Map(lineup.performers.map((performer) => [performer.id, performer]));
+  const kept = next.map((entry) => {
+    const shown = seen.get(entry.id);
+    const now = stored.get(entry.id);
+    const untouched = typeof shown === "string" && cleanPerformerName(entry.name) === cleanPerformerName(shown);
+    return now && untouched && now.name !== entry.name ? { ...entry, name: now.name } : entry;
+  });
   const given = new Set(next.map((entry) => entry.id));
   const unseen = lineup.performers.filter((performer) => !seen.has(performer.id) && !given.has(performer.id));
-  return [...next, ...unseen.map(({ id, name, slots }) => ({ id, name, slots }))];
+  return [...kept, ...unseen.map(({ id, name, slots }) => ({ id, name, slots }))];
+}
+
+/**
+ * The cards whose name on the host's page is the host's own typing that the
+ * server has not answered with yet: those from before (`typed`), and any this
+ * new lineup names differently from what the page shows now. The page forgets
+ * them all when a lineup comes back from the server.
+ */
+export function typedNames(shown: Lineup | null, typed: readonly string[], next: readonly { id: string; name: string }[]): string[] {
+  const names = new Map((shown?.performers ?? []).map(({ id, name }) => [id, cleanPerformerName(name)]));
+  const now = next.filter((entry) => names.has(entry.id) && names.get(entry.id) !== cleanPerformerName(entry.name)).map((entry) => entry.id);
+  return [...new Set([...typed, ...now])];
+}
+
+/**
+ * The `seen` a page sends with a lineup made from what it shows: every card,
+ * with the name it shows. A name the host typed (`typed`, from `typedNames`)
+ * is left out, which makes it the host's own to the server: the page shows a
+ * typed name at once, before the server has it, and the save that carried it
+ * first may have failed. Sent as "shown", it would read as a name left alone,
+ * and the server would keep the one it holds, which the host no longer sees.
+ */
+export function seenCards(shown: Lineup, typed: readonly string[]): { id: string; name?: string }[] {
+  const own = new Set(typed);
+  return shown.performers.map(({ id, name }) => (own.has(id) ? { id } : { id, name }));
 }
 
 /** Start one card's set on its timing as it is now; anything else running stops. */

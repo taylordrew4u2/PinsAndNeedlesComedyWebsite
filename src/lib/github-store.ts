@@ -221,10 +221,21 @@ function putFile(config: GithubConfig, clean: string, bytes: Buffer, message: st
   });
 }
 
-/** The current blob sha GitHub names when it refuses a write: "<path> is at <sha> but expected <sha>". */
-export function conflictSha(text: string): string | null {
-  const match = /\bis at ([0-9a-f]{40})\b/.exec(text);
-  return match ? match[1] : null;
+/**
+ * GitHub's refusal when another commit moved the branch while this write was in flight: git's
+ * "cannot lock ref: is at <commit> but expected <commit>", with the ref name left out. Both shas are
+ * branch commits, never this file's blob sha, and nothing was committed, so the same write can simply
+ * go again. A refusal about the file itself ("<path> does not match <sha>") is not this one.
+ */
+export function branchMoved(text: string): boolean {
+  let message = text;
+  try {
+    const parsed = JSON.parse(text) as { message?: unknown } | null;
+    if (typeof parsed?.message === "string") message = parsed.message;
+  } catch {
+    // Not JSON: read the text as it came.
+  }
+  return /^\s*is at [0-9a-f]{40} but expected [0-9a-f]{40}\s*$/.test(message);
 }
 
 /** Tries in all for one write, and the pause before each retry: short, growing, and jittered. */
@@ -235,12 +246,13 @@ const retryPause = (attempt: number) => new Promise((resolve) => setTimeout(reso
  * Write one file, creating or updating it.
  *
  * GitHub answers 409 or 422 when the write raced another one. Two kinds:
- * the file itself changed (its blob sha is stale), or a commit to any other
- * file moved the branch while this one was in flight ("is at X but expected
- * Y"). The second is routine when a few saves land together, say archiving a
- * pile three at a time while the live screen also writes. So a conflict
- * re-reads the current sha, waits a moment (jittered, so racing writers
- * spread out) and tries again, up to WRITE_ATTEMPTS in all, before it
+ * a commit to any file moved the branch while this one was in flight ("is at
+ * <commit> but expected <commit>"), or the file itself changed and the sha
+ * sent is stale ("<path> does not match <sha>"). The first is routine when a
+ * few saves land together, say a question from a phone while the host clears
+ * the show: the same write goes again as it was. The second reads the file's
+ * current sha first. Either way it waits a moment (jittered, so racing
+ * writers spread out) and tries again, up to WRITE_ATTEMPTS in all, before it
  * surfaces an error.
  */
 export async function writeFile(
@@ -254,22 +266,20 @@ export async function writeFile(
   const clean = safePath(path);
   const put = (sha: string | null) => putFile(config, clean, bytes, message, sha, fetchImpl);
 
-  let response = await put(knownSha);
-  const tried = new Set<string | null>([knownSha]);
+  let sha = knownSha;
+  let response = await put(sha);
 
   for (let attempt = 1; attempt < WRITE_ATTEMPTS && (response.status === 409 || response.status === 422); attempt += 1) {
-    // GitHub names the file's current version in the refusal ("is at <sha> but expected <sha>"). That is the
-    // freshest answer there is: a re-read can lag a just-made write, or come back as the copy remembered here,
-    // and then every retry would send the same stale sha and lose again.
-    const named = conflictSha(await response.text());
+    // The branch moved, not this file: the sha just sent passed GitHub's check, so it goes again as it was.
+    // (The shas in that refusal are commits; sent as the file's sha, every retry would be refused.) Anything
+    // else ("<path> does not match <sha>", "sha wasn't supplied") means this file's own version is stale:
+    // drop the remembered copy and read it fresh.
+    const moved = branchMoved(await response.text());
     if (attempt > 1) await retryPause(attempt - 1);
-    // A named sha already tried (or none at all) means trust a fresh read instead.
-    let sha = named && !tried.has(named) ? named : null;
-    if (!sha) {
+    if (!moved) {
       forget(fileKey(config, clean));
       sha = (await readFile(config, clean, fetchImpl)).sha;
     }
-    tried.add(sha);
     response = await put(sha);
   }
 

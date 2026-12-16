@@ -12,7 +12,7 @@ import {
   safePath,
   urlPath,
   writeFile,
-  conflictSha,
+  branchMoved,
   writeFiles,
 } from "../src/lib/github-store.ts";
 
@@ -134,55 +134,81 @@ test("a first write sends no sha, so GitHub creates the file", async () => {
   assert.equal("sha" in (calls[0].body as object), false);
 });
 
+/** GitHub's refusals, as it words them. */
+const MOVED = { status: 409, body: { message: "is at af56844b5bea1813603c2211b8f000cc38129eec but expected ff77bb07c4ea68ac03174f2ef04a0d7d261d0fab", status: "409" } };
+const stale = (path: string, sha: string) => ({ status: 409, body: { message: `${path} does not match ${sha}`, status: "409" } });
+
 test("a stale sha is re-read and the write retried once", async () => {
   // Two autosaves landing back to back is the normal case for an admin that
   // saves on its own, so a conflict has to resolve itself rather than surface.
   const { fetchImpl, calls } = fakeGithub([
-    { status: 409, body: { message: "is at 111 but expected 222" } },
+    stale("content/content.json", "5".repeat(40)),
     { status: 200, body: { content: Buffer.from("{}").toString("base64"), sha: "fresh", size: 2 } },
     { status: 200, body: { content: { sha: "saved" } } },
   ]);
-  const sha = await writeFile(config, "content/content.json", Buffer.from("hi"), "msg", "stale", fetchImpl);
+  const sha = await writeFile(config, "content/content.json", Buffer.from("hi"), "msg", "5".repeat(40), fetchImpl);
   assert.equal(sha, "saved");
   assert.equal(calls.length, 3);
+  assert.equal(calls[1].method, "GET");
   assert.equal((calls[2].body as { sha: string }).sha, "fresh");
 });
 
-test("a branch that keeps moving under the write is retried until the write lands", async () => {
-  // A few saves at once (archiving a pile, the live screen) each move the branch, so one retry is not enough.
-  const conflict = { status: 409, body: { message: "is at 111 but expected 222" } };
-  const read = { status: 200, body: { content: Buffer.from("{}").toString("base64"), sha: "same", size: 2 } };
-  const { fetchImpl, calls } = fakeGithub([conflict, read, conflict, read, conflict, read, { status: 200, body: { content: { sha: "saved" } } }]);
-  const sha = await writeFile(config, "content/content.json", Buffer.from("hi"), "msg", "same", fetchImpl);
-  assert.equal(sha, "saved");
-  assert.equal(calls.length, 7);
-});
-
-test("a conflict that names the file's current version is retried with it, without re-reading", async () => {
-  // A re-read can lag a write that just landed, so the sha GitHub names in its refusal is the one to trust.
-  const current = "4fc04436ddffb3b3bd4b5ce797d94e6533410f31";
-  const { fetchImpl, calls } = fakeGithub([
-    { status: 409, body: { message: `content/content.json is at ${current} but expected bd6b1ad1190453473a1651ea587c2c1132a1edaf` } },
-    { status: 200, body: { content: { sha: "saved" } } },
-  ]);
-  const sha = await writeFile(config, "content/content.json", Buffer.from("hi"), "msg", "bd6b1ad1190453473a1651ea587c2c1132a1edaf", fetchImpl);
+test("a branch that moved under the write is retried with the same blob sha, never the commit GitHub names", async () => {
+  // GitHub's refusal is git's "cannot lock ref: is at <head commit> but expected <old head commit>". Sending
+  // that commit sha as the file's sha would be refused as "<path> does not match <commit>" every time.
+  const blob = "bd6b1ad1190453473a1651ea587c2c1132a1edaf";
+  const { fetchImpl, calls } = fakeGithub([MOVED, { status: 200, body: { content: { sha: "saved" } } }]);
+  const sha = await writeFile(config, "live-show/segment.json", Buffer.from("{}"), "msg", blob, fetchImpl);
   assert.equal(sha, "saved");
   assert.equal(calls.length, 2, "no read in between");
-  assert.equal((calls[1].body as { sha: string }).sha, current);
+  assert.equal((calls[1].body as { sha: string }).sha, blob);
 });
 
-test("conflictSha reads GitHub's refusal and nothing else", () => {
-  assert.equal(conflictSha('{"message":"is at 939d13cfb042f6375662c16cbcd7e2895b422c87 but expected f0d8b4c76c3fd83ec6f78c00a61540f039bf9da4"}'), "939d13cfb042f6375662c16cbcd7e2895b422c87");
-  assert.equal(conflictSha("is at 111 but expected 222"), null);
-  assert.equal(conflictSha("Update is not a fast forward"), null);
+test("a branch that keeps moving gets five real tries, each with the file's own sha", async () => {
+  // Phones sending questions while the host clears the show each move the branch, so one retry is not enough.
+  const { fetchImpl, calls } = fakeGithub([MOVED, MOVED, MOVED, MOVED, { status: 200, body: { content: { sha: "saved" } } }]);
+  assert.equal(await writeFile(config, "live-show/segment.json", Buffer.from("{}"), "msg", "blob", fetchImpl), "saved");
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls.map((call) => (call.body as { sha?: string }).sha), ["blob", "blob", "blob", "blob", "blob"]);
+});
+
+test("a create that lost the branch race is sent again as a create", async () => {
+  const { fetchImpl, calls } = fakeGithub([MOVED, { status: 201, body: { content: { sha: "made" } } }]);
+  assert.equal(await writeFile(config, "submissions/x.json", Buffer.from("{}"), "msg", null, fetchImpl), "made");
+  assert.equal(calls.length, 2);
+  assert.equal("sha" in (calls[1].body as object), false);
+});
+
+test("the branch moving because this same file changed is caught on the resend and read fresh", async () => {
+  const { fetchImpl, calls } = fakeGithub([
+    MOVED,
+    stale("live-show/segment.json", "old"),
+    { status: 200, body: { content: Buffer.from("{}").toString("base64"), sha: "current", size: 2 } },
+    { status: 200, body: { content: { sha: "saved" } } },
+  ]);
+  assert.equal(await writeFile(config, "live-show/segment.json", Buffer.from("{}"), "msg", "old", fetchImpl), "saved");
+  assert.deepEqual(calls.map((call) => call.method), ["PUT", "PUT", "GET", "PUT"]);
+  assert.equal((calls[3].body as { sha: string }).sha, "current");
+});
+
+test("branchMoved knows git's ref refusal and nothing else", () => {
+  assert.equal(branchMoved('{"message":"is at af56844b5bea1813603c2211b8f000cc38129eec but expected ff77bb07c4ea68ac03174f2ef04a0d7d261d0fab","status":"409"}'), true);
+  assert.equal(branchMoved("is at af56844b5bea1813603c2211b8f000cc38129eec but expected ff77bb07c4ea68ac03174f2ef04a0d7d261d0fab"), true);
+  // About the file itself, not the branch: a fresh read is the answer to these.
+  assert.equal(branchMoved('{"message":"content/content.json does not match af56844b5bea1813603c2211b8f000cc38129eec"}'), false);
+  assert.equal(branchMoved('{"message":"content/content.json is at af56844b5bea1813603c2211b8f000cc38129eec but expected ff77bb07c4ea68ac03174f2ef04a0d7d261d0fab"}'), false);
+  assert.equal(branchMoved(JSON.stringify({ message: 'Invalid request.\n\n"sha" wasn\'t supplied.' })), false);
+  assert.equal(branchMoved("is at 111 but expected 222"), false);
+  assert.equal(branchMoved("Update is not a fast forward"), false);
 });
 
 test("a write that never stops conflicting gives up and raises", async () => {
-  const conflict = { status: 409, body: { message: "is at 111 but expected 222" } };
-  const read = { status: 200, body: { content: "", sha: "s", size: 0 } };
-  const { fetchImpl, calls } = fakeGithub([conflict, read, conflict, read, conflict, read, conflict, read, conflict, read, conflict]);
-  await assert.rejects(() => writeFile(config, "content/content.json", Buffer.from("hi"), "msg", "s", fetchImpl), /409/);
-  assert.equal(calls.length, 9, "five tries in all, never more");
+  const moving = fakeGithub([MOVED]);
+  await assert.rejects(() => writeFile(config, "content/content.json", Buffer.from("hi"), "msg", "s", moving.fetchImpl), /409/);
+  assert.equal(moving.calls.length, 5, "five tries in all, never more");
+  const changing = fakeGithub([stale("content/content.json", "s"), { status: 200, body: { content: "", sha: "s", size: 0 } }, stale("content/content.json", "s"), { status: 200, body: { content: "", sha: "s", size: 0 } }, stale("content/content.json", "s"), { status: 200, body: { content: "", sha: "s", size: 0 } }, stale("content/content.json", "s"), { status: 200, body: { content: "", sha: "s", size: 0 } }, stale("content/content.json", "s")]);
+  await assert.rejects(() => writeFile(config, "content/content.json", Buffer.from("hi"), "msg", "s", changing.fetchImpl), /409/);
+  assert.equal(changing.calls.length, 9, "five writes and a read before each retry");
 });
 
 test("a write that keeps failing raises rather than reporting success", async () => {

@@ -35,11 +35,47 @@
 /** Only Voice's own forwards. Anything else in the mailbox is left alone. */
 const QUERY = 'from:voice-noreply@google.com subject:"text message" -label:{LABEL} newer_than:2d';
 
-/** Threads already sent get this label, so nothing is ever posted twice. */
+/** Conversations with nothing left to send get this label, so the search skips them. */
 const LABEL = 'decisions-sent';
 
-/** A cap per run, so a backlog cannot turn into one enormous request burst. */
+/** A cap per run on texts posted, so a backlog cannot turn into one enormous burst. The rest go next run. */
 const MAX_PER_RUN = 25;
+
+/** How many waiting conversations one run looks through, at most. */
+const MAX_SEARCHED = 500;
+const PAGE = 100;
+
+/**
+ * Which texts are already sent, kept in a script property (nothing to set up).
+ *
+ * The label alone cannot say: Gmail keeps every text from one number in one
+ * conversation, and a new text brings the whole conversation back into the
+ * search, older texts and all. Posting all of them again would put a
+ * question the host already archived (or read out last week) back in the
+ * pile as a new one. So each text is posted once: the newest send time
+ * already handled is kept, and the ids of the texts handled just before it,
+ * so one that turns up a little out of order is still sent, and only once.
+ */
+const SENT = 'SENT';
+const OUT_OF_ORDER_MS = 15 * 60 * 1000;
+
+function readSent(props) {
+  try {
+    const saved = JSON.parse(props.getProperty(SENT) || 'null');
+    if (saved && typeof saved.upTo === 'number' && saved.ids && typeof saved.ids === 'object') return saved;
+  } catch (e) {
+    // A damaged record starts over, as below.
+  }
+  // The first run: from a little way back, not every text in every waiting conversation.
+  return { upTo: Date.now() - OUT_OF_ORDER_MS, ids: {} };
+}
+
+function saveSent(props, sent) {
+  const keepFrom = sent.upTo - OUT_OF_ORDER_MS;
+  const ids = {};
+  for (var id in sent.ids) if (sent.ids[id] > keepFrom) ids[id] = sent.ids[id];
+  props.setProperty(SENT, JSON.stringify({ upTo: sent.upTo, ids: ids }));
+}
 
 /**
  * Skip texts from short codes — the five- and six-digit senders that
@@ -111,29 +147,76 @@ function post(config, message) {
   return false;
 }
 
+/**
+ * Every conversation the search finds, page by page. Gmail lists the newest
+ * first, so after a backlog the oldest texts sit on the later pages. Reading
+ * only the first page would send newer texts ahead of them, and they would
+ * then count as already handled and never go.
+ */
+function waitingConversations() {
+  const query = QUERY.replace('{LABEL}', LABEL);
+  const found = [];
+  while (found.length < MAX_SEARCHED) {
+    const page = GmailApp.search(query, found.length, PAGE);
+    for (var i = 0; i < page.length; i++) found.push(page[i]);
+    if (page.length < PAGE) break;
+  }
+  if (found.length >= MAX_SEARCHED) console.warn('More than ' + MAX_SEARCHED + ' conversations waiting; the oldest may be skipped.');
+  return found;
+}
+
 function forwardDecisions() {
   const config = settings();
+  const props = PropertiesService.getScriptProperties();
+  const sent = readSent(props);
   const label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
-  const threads = GmailApp.search(QUERY.replace('{LABEL}', LABEL), 0, MAX_PER_RUN);
+  const threads = waitingConversations();
 
+  // Every text not sent yet, from every conversation found, oldest first.
+  const waiting = [];
   for (var i = 0; i < threads.length; i++) {
     const messages = threads[i].getMessages();
-    var allDone = true;
-
     for (var j = 0; j < messages.length; j++) {
-      if (SKIP_SHORT_CODES && isShortCode(messages[j].getSubject())) {
-        console.log('Skipping a short code: ' + messages[j].getSubject());
-        continue;
-      }
-      if (!post(config, messages[j])) allDone = false;
+      const at = messages[j].getDate().getTime();
+      if (at > sent.upTo - OUT_OF_ORDER_MS && !(messages[j].getId() in sent.ids)) waiting.push(messages[j]);
     }
+  }
+  waiting.sort(function (a, b) { return a.getDate().getTime() - b.getDate().getTime(); });
 
-    // Label the thread only when every message on it got through, so a
-    // failure halfway down is retried rather than quietly lost.
-    if (allDone) threads[i].addLabel(label);
+  var posted = 0;
+  var allDone = true;
+  for (var k = 0; k < waiting.length; k++) {
+    const message = waiting[k];
+    if (SKIP_SHORT_CODES && isShortCode(message.getSubject())) {
+      console.log('Skipping a short code: ' + message.getSubject());
+    } else if (posted >= MAX_PER_RUN || !post(config, message)) {
+      // Stopped here: this text and the ones after it go next run, in order, rather than being lost.
+      allDone = false;
+      break;
+    } else {
+      posted++;
+    }
+    const at = message.getDate().getTime();
+    sent.ids[message.getId()] = at;
+    if (at > sent.upTo) sent.upTo = at;
+  }
+  saveSent(props, sent);
+
+  // Out of the next search until a new text comes in. Only when every text got through, so a failure
+  // halfway down is retried rather than quietly lost, and read again first: a text that came in while
+  // the others were being posted keeps its conversation in the search.
+  if (allDone) {
+    for (var t = 0; t < threads.length; t++) {
+      const now = threads[t].refresh().getMessages();
+      var finished = true;
+      for (var m = 0; m < now.length; m++) {
+        if (now[m].getDate().getTime() > sent.upTo - OUT_OF_ORDER_MS && !(now[m].getId() in sent.ids)) finished = false;
+      }
+      if (finished) threads[t].addLabel(label);
+    }
   }
 
-  console.log('Handled ' + threads.length + ' thread(s).');
+  console.log('Posted ' + posted + ' text(s) from ' + threads.length + ' conversation(s).');
 }
 
 /**
