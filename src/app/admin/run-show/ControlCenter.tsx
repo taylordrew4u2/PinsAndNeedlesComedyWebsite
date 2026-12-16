@@ -18,7 +18,7 @@ import { menuPages } from "@/lib/menu-rotation";
 import type { SavePhase } from "@/lib/save-state";
 import { EXPLAINER_MS } from "@/lib/explainer";
 import { NAME_MAX, PRELOAD_MAX } from "@/lib/decisions";
-import { clockText, durationWords, parseLineup, slottedIds, timingOf, type Lineup, type SegmentStatus } from "@/lib/segment";
+import { clockText, durationWords, parseLineup, seenCards, slottedIds, timingOf, typedNames, type Lineup, type SegmentStatus } from "@/lib/segment";
 import LineupPanel, { applyDrop, clockFor, firstEmptySlot, type Drag, type LineupInput } from "./LineupPanel";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import { listedNotice } from "@/lib/listed-performers";
@@ -44,6 +44,12 @@ import { openCard } from "./open-card";
 type State = {
   /** The performers' cards: names and questions, filled in ahead. */
   lineup: Lineup;
+  /**
+   * The cards whose name in `lineup` was typed on this page and has not come back from the server yet. A
+   * save sends such a name as the host's own, whatever the server holds: the save that carried it first
+   * may have failed, and the name still shows here.
+   */
+  typed?: string[];
   /** The set running now, as of `segmentAt`. */
   segment: SegmentStatus;
   /** When this page received `segment`, so the clock can keep ticking between polls. */
@@ -225,7 +231,7 @@ export default function ControlCenter({ build = "", producer = false }: { build?
       }
       known.current = new Set([...(known.current ?? []), ...ids]);
       // Read the lineup as the server does, so one missing a newer field (say, from an older build) still draws.
-      setState({ ...withDefaults(data), lineup: parseLineup(data.lineup), segmentAt: Date.now() });
+      setState({ ...withDefaults(data), lineup: parseLineup(data.lineup), typed: [], segmentAt: Date.now() });
       // An editor whose question has moved on (shown, put in a card, deleted on another device)
       // closes for good, rather than opening again wherever the question turns up next.
       setEditing((current) => (current && !stillThere(current, data) ? null : current));
@@ -518,7 +524,8 @@ export default function ControlCenter({ build = "", producer = false }: { build?
     if (!data.lineup || !data.segment) return;
     const lineup = parseLineup(data.lineup);
     const segment = data.segment;
-    setState((current) => current ? { ...current, lineup, segment, segmentAt: Date.now() } : current);
+    // The server's lineup: every name in it is one the server holds.
+    setState((current) => current ? { ...current, lineup, typed: [], segment, segmentAt: Date.now() } : current);
   };
 
   /**
@@ -560,11 +567,12 @@ export default function ControlCenter({ build = "", producer = false }: { build?
    * typed into a card) leaves the buttons live. True once the server has it.
    */
   const saveLineup = async (input: LineupInput, optimistic: Lineup, options?: { quiet?: boolean }) => {
-    setState((current) => current ? { ...current, lineup: optimistic } : current);
+    const typed = typedNames(state?.lineup ?? null, state?.typed ?? [], input);
+    setState((current) => current ? { ...current, lineup: optimistic, typed } : current);
     for (const entry of input) for (const id of entry.slots) if (id) forget(id);
     // The cards this lineup was made from, with the names they showed: a card added since (from the website, or on
     // another device) stays where it is, and a name changed since that the host left alone keeps its new spelling.
-    const seen = state ? { seen: state.lineup.performers.map(({ id, name }) => ({ id, name })) } : {};
+    const seen = state ? { seen: seenCards(state.lineup, typed) } : {};
     const ok = await change(API, { lineup: input, ...seen }, takeLineup, "Could not save the lineup.", options);
     // Saved or not, the waiting list catches up with what moved in or out of the cards.
     await refresh();

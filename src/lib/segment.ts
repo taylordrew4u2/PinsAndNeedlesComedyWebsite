@@ -392,6 +392,31 @@ export function keepUnseen(lineup: Lineup, next: PerformerInput[], seen: SeenCar
   return [...kept, ...unseen.map(({ id, name, slots }) => ({ id, name, slots }))];
 }
 
+/**
+ * The cards whose name on the host's page is the host's own typing that the
+ * server has not answered with yet: those from before (`typed`), and any this
+ * new lineup names differently from what the page shows now. The page forgets
+ * them all when a lineup comes back from the server.
+ */
+export function typedNames(shown: Lineup | null, typed: readonly string[], next: readonly { id: string; name: string }[]): string[] {
+  const names = new Map((shown?.performers ?? []).map(({ id, name }) => [id, cleanPerformerName(name)]));
+  const now = next.filter((entry) => names.has(entry.id) && names.get(entry.id) !== cleanPerformerName(entry.name)).map((entry) => entry.id);
+  return [...new Set([...typed, ...now])];
+}
+
+/**
+ * The `seen` a page sends with a lineup made from what it shows: every card,
+ * with the name it shows. A name the host typed (`typed`, from `typedNames`)
+ * is left out, which makes it the host's own to the server: the page shows a
+ * typed name at once, before the server has it, and the save that carried it
+ * first may have failed. Sent as "shown", it would read as a name left alone,
+ * and the server would keep the one it holds, which the host no longer sees.
+ */
+export function seenCards(shown: Lineup, typed: readonly string[]): { id: string; name?: string }[] {
+  const own = new Set(typed);
+  return shown.performers.map(({ id, name }) => (own.has(id) ? { id } : { id, name }));
+}
+
 /** Start one card's set on its timing as it is now; anything else running stops. */
 export function startPerformer(lineup: Lineup, id: string, now: number): Lineup | null {
   if (!lineup.performers.some((performer) => performer.id === id)) return null;

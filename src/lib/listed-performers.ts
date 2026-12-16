@@ -29,7 +29,7 @@ export function nameKey(name: string): string {
 /** A comic's set, whatever else the role says ("Comedian & host" is still a comic). */
 const COMIC_ROLE = /comed|comic|stand\s*-?\s*up|headlin|opener|opening act|closer|roast|improv|storytell/i;
 /** Roles on a bill that are not a set: the host runs the show, and artists, vendors and music are not doing one. */
-const NO_SET_ROLE = /host|emcee|\bm\.?\s?c\b|produc|tattoo|pierc|artist|vendor|merch|\bdj\b|music|\bband\b|singer|sound|photo|video|bartend|sponsor|staff|crew/i;
+const NO_SET_ROLE = /host|emcee|\bm\.?\s?c\b|produc|tattoo|pierc(?:er|ing)|artist|vendor|merch|\bdj\b|music|\bband\b|singer|sound|photo|video|bartend|sponsor|staff|crew/i;
 
 /**
  * Whether someone on the bill gets a set. A comic's role always does. Any
@@ -113,7 +113,7 @@ export function showStart(shows: Show[], weekly: Weekly & Pick<WeeklyPage, "star
 
 /** A set started more than this before the listed start is the screen being tried out, not the show. */
 const EARLIEST_SET_MS = 10 * 60_000;
-/** A set stopped sooner than this (or its own length, if shorter) was the screen being tried out, not a set. */
+/** A set stopped sooner than this (or than half its own length, on a spot shorter than twice this) was the screen being tried out, not a set. */
 const SHORTEST_SET_MS = 2 * 60_000;
 /** This long after the listed start, the show is on or over even if no set was timed (questions put up by hand). */
 const SHOW_OVER_AFTER_MS = 90 * 60_000;
@@ -125,7 +125,7 @@ function setStart(performer: Performer, lineup: Lineup, now: number): number | n
   const full = (performer.ranWith ?? performer.timing ?? lineup.timing).setMs;
   const stopped = performer.stoppedAt ? Date.parse(performer.stoppedAt) : NaN;
   const end = Math.min(Number.isFinite(stopped) ? stopped : at + full, now);
-  return end - at >= Math.min(SHORTEST_SET_MS, full) ? at : null;
+  return end - at >= Math.min(SHORTEST_SET_MS, full / 2) ? at : null;
 }
 
 /**
@@ -203,6 +203,8 @@ export function listedCardId(date: string, key: string, attempt = 0): string {
  * when another of tonight's cards has the new name already, that card is
  * theirs from then on (two rows swapped), and when the old name is still on
  * the bill in another row, this row is someone else now and comes in as new.
+ * A name a card was renamed away from no longer counts as dealt with: put
+ * back on the bill later, in a row of its own, it gets a card again.
  * A website id under two names tonight (a show copied with its ids, a row
  * typed over) names no one person: those names come in by name alone.
  * `changed` says whether there is anything to save.
@@ -264,6 +266,13 @@ export function addListed(
           if (onCards.get(was.key) === card.id) onCards.delete(was.key);
           onCards.set(key, card.id);
           was.card = card.id;
+          // The old name has no card now, and the host did not take one away: back on the bill later
+          // (in a row of its own), it comes in as new rather than counting as dealt with.
+          if (!performers.some((performer) => nameKey(performer.name) === was.key && tonights(performer, date))) {
+            handled.delete(was.key);
+            const at = recorded.indexOf(was.key);
+            if (at >= 0) recorded.splice(at, 1);
+          }
         }
         was.key = key;
         if (!handled.has(key)) {
